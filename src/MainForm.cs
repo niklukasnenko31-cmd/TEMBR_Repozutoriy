@@ -659,6 +659,7 @@ namespace Tembr
             sb.AppendLine("Мікрофон: " + h.InputName);
             sb.AppendLine("Вихід:    " + (h.OutputName.Length > 0 ? h.OutputName : "—") + (h.CableFound ? "   (віртуальний кабель)" : "   (кабель не знайдено)"));
             sb.AppendLine("Навушники: " + (S.Monitor ? h.MonitorName : "вимкнено"));
+            sb.AppendLine("Вихід звуку: " + app.Host.OutStats);
             sb.AppendLine("Частота " + Engine.SR + " Гц, блок " + AudioHost.Block + " семплів, низька затримка: " + (S.LowLatency ? "так" : "ні"));
             sb.AppendLine("Рівень: вхід " + e.InLevel.ToString("0.000") + ", вихід " + e.OutLevel.ToString("0.000") + (e.Muted ? "   мікрофон вимкнено" : ""));
             sb.AppendLine();
@@ -897,6 +898,10 @@ namespace Tembr
             SliderRow(p, "Шумоподавлення", "Прибирає постійний шум: гул, шипіння, вентилятор", 0, 100, () => S.Denoise, v => { S.Denoise = v; app.Changed(); }, Pct);
             Section(p, "Затримка");
             ToggleRow(p, "Низька затримка", "Голос швидший, але зміна висоти звучить трохи грубіше", () => S.LowLatency, v => { S.LowLatency = v; app.Changed(); });
+            var restart = new Timer { Interval = 500 };
+            restart.Tick += (o, e) => { restart.Stop(); S.Save(); app.RestartAudio(); };
+            SliderRow(p, "Запас від хрипіння", "Якщо голос хрипить чи клацає — збільште. Менше значення — менша затримка", 30, 150,
+                () => S.OutBufferMs, v => { S.OutBufferMs = v; restart.Stop(); restart.Start(); }, v => v + " мс", 10);
         }
 
         // ---------- саундборд ----------

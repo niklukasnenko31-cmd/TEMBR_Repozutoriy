@@ -21,6 +21,8 @@ namespace Tembr
         public string RecordingPath => rec?.Path;
         public bool Recording => rec != null;
 
+        public string OutStats { get { var c = cableS; return c == null ? "—" : c.Stats; } }
+
         public const int Block = 480;    // 10 мс при 48 кГц
 
         bool timerRes;
@@ -47,16 +49,17 @@ namespace Tembr
                 CableFound = outDev >= 0 && Devices.IsCable(outs[outDev]);
                 OutputName = outDev >= 0 ? outs[outDev] : "";
 
+                int q = Math.Max(3, Math.Min(15, S.OutBufferMs / 10));     // скільки шматків по 10 мс тримати в черзі виходу
                 lock (gate)
                 {
-                    if (outDev >= 0) { cable = new WaveOut(outDev, Engine.SR, Block, 24, 12, 3); cableS = new SmoothOut(cable, 3); }
+                    if (outDev >= 0) { cable = new WaveOut(outDev, Engine.SR, Block, 32, q + 8, q); cableS = new SmoothOut(cable, q); }
                     if (S.Monitor)
                     {
                         int mon = Devices.Find(outs, S.MonitorDevice);
                         if (mon < 0) for (int i = 0; i < outs.Count; i++) if (!Devices.IsCable(outs[i])) { mon = i; break; }
                         MonitorName = mon >= 0 ? outs[mon] : "";
-                        monitor = new WaveOut(mon, Engine.SR, Block, 24, 12, 3);
-                        monitorS = new SmoothOut(monitor, 3);
+                        monitor = new WaveOut(mon, Engine.SR, Block, 32, q + 8, q);
+                        monitorS = new SmoothOut(monitor, q);
                     }
                 }
                 input = new WaveIn(inDev, Engine.SR, Block, 8);

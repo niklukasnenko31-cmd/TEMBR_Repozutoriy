@@ -255,9 +255,10 @@ namespace Tembr
         int tail, count;
         double frac;
         public volatile float Volume = 1;
+        public int Underruns, Resets;
 
-        // Підібрано на симуляції: без клацань при розбіжності годинників до 0,3 %, затримка близько 40–50 мс
-        const double Fill = 2.5, Gain = 0.006, MaxSkew = 0.006;
+        // у кільці тримаємо ~2 шматки; швидкість підлаштовується максимум на 1 % (на слух непомітно)
+        const double Fill = 2.0, Gain = 0.006, MaxSkew = 0.01;
 
         public SmoothOut(WaveOut output, int queueTarget)
         {
@@ -267,17 +268,24 @@ namespace Tembr
             th.Start();
         }
 
+        public string Stats
+        {
+            get { lock (gate) return "черга " + target * 10 + " мс, у запасі " + count * 1000 / 48000 + " мс, провалів " + Underruns + ", скидань " + Resets; }
+        }
+
         public void Push(short[] s)
         {
             lock (gate)
             {
                 int n = ring.Length;
-                foreach (var v in s)
+                // якщо назбиралося забагато (вихід десь затнувся), одним махом повертаємо нормальну затримку
+                if (count + s.Length > block * (Fill + 8))
                 {
-                    if (count >= n) { tail = (tail + 1) % n; count--; }   // захист від переповнення
-                    ring[(tail + count) % n] = v;
-                    count++;
+                    int keep = (int)(block * Fill);
+                    tail = (tail + count - keep) % n; count = keep; Resets++;
                 }
+                for (int i = 0; i < s.Length; i++) ring[(tail + count + i) % n] = s[i];
+                count += s.Length;
             }
         }
 
@@ -285,7 +293,7 @@ namespace Tembr
         {
             while (run)
             {
-                o.Done.WaitOne(4);          // прокидаємось, щойно Windows дограла шматок
+                o.Done.WaitOne(5);          // прокидаємось, щойно Windows дограла шматок
                 try { Pump(); } catch { }
             }
         }
@@ -293,12 +301,16 @@ namespace Tembr
         void Pump()
         {
             int n = ring.Length;
-            while (run && o.Pending() < target)
+            int p = o.Pending();
+            if (p == 0) Underruns++;
+            while (run && p < target)
             {
                 lock (gate)
                 {
-                    if (count < block * 1.01 + 2) return;
-                    double ratio = 1 + Math.Max(-MaxSkew, Math.Min(MaxSkew, (count - Fill * block) / block * Gain));
+                    if (count < block * (1 + MaxSkew) + 2) return;
+                    // рівняємо весь запас (кільце + те, що вже в черзі Windows), інакше при «повільному» мікрофоні черга тихо вичерпується
+                    double level = count + (double)p * block, want = (Fill + target - 0.5) * block;
+                    double ratio = 1 + Math.Max(-MaxSkew, Math.Min(MaxSkew, (level - want) / block * Gain));
                     float vol = Volume;
                     for (int i = 0; i < block; i++)
                     {
@@ -316,6 +328,7 @@ namespace Tembr
                     count -= used;
                 }
                 o.Write(outBuf);
+                p++;
             }
         }
 

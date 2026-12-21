@@ -26,6 +26,7 @@ namespace Tembr
         public int Denoise = 0;
         public bool Limiter = true;
         public bool LowLatency = false;
+        public int OutBufferMs = 80;           // запас звуку на виході: більше — без хрипіння, менше — менша затримка
         // Натисни й говори
         public bool PushToTalk = false;
         public int PttKey = 0;                 // код клавіші
