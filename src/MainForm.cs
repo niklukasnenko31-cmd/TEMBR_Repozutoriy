@@ -669,6 +669,7 @@ namespace Tembr
             sb.AppendLine("Вихід:    " + (h.OutputName.Length > 0 ? h.OutputName : "—") + (h.CableFound ? "   (віртуальний кабель)" : "   (кабель не знайдено)"));
             sb.AppendLine("Навушники: " + (S.Monitor ? h.MonitorName : "вимкнено"));
             sb.AppendLine("Вихід звуку: " + app.Host.OutStats);
+            sb.AppendLine("Сторож звуку: перезапусків " + app.Host.Restarts + ", мікрофон мовчить " + unchecked(Environment.TickCount - app.Host.LastData) + " мс, працює " + (app.Host.Running ? "так" : "ні"));
             sb.AppendLine("Частота " + Engine.SR + " Гц, блок " + AudioHost.Block + " семплів, низька затримка: " + (S.LowLatency ? "так" : "ні"));
             sb.AppendLine("Рівень: вхід " + e.InLevel.ToString("0.000") + ", вихід " + e.OutLevel.ToString("0.000") + (e.Muted ? "   мікрофон вимкнено" : ""));
             sb.AppendLine();
@@ -1123,7 +1124,7 @@ namespace Tembr
                 updLabel.SetBounds(Px(16), Px(10), row.Width - Px(232), row.Height - Px(20));
             };
             p.Controls.Add(row);
-            ToggleRow(p, "Перевіряти оновлення", "Раз на кілька годин програма звертається до GitHub", () => S.AutoUpdate, v => { S.AutoUpdate = v; S.Save(); });
+            ToggleRow(p, "Перевіряти оновлення", "Кожні 10 хвилин і при відкритті вікна програма звертається до GitHub", () => S.AutoUpdate, v => { S.AutoUpdate = v; S.Save(); });
             ToggleRow(p, "Встановлювати самостійно", "Нова версія завантажиться й перезапуститься сама", () => S.AutoInstall, v => { S.AutoInstall = v; S.Save(); });
             Section(p, "Встановлення");
             ButtonRow(p, "Встановити на комп'ютер", "Ярлики на робочому столі й у «Пуску»", "Встановити", () =>

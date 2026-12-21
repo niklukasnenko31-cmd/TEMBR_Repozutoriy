@@ -65,6 +65,7 @@ namespace Tembr
                 input = new WaveIn(inDev, Engine.SR, Block, 8);
                 input.Data = OnData;
                 Running = true;
+                StartedAt = LastData = Environment.TickCount;
                 if (!CableFound) Error = "Віртуальний кабель VB-Audio не знайдено. Голос чутно лише в навушниках (якщо ввімкнено прослуховування).";
             }
             catch (Exception ex)
@@ -74,8 +75,12 @@ namespace Tembr
             }
         }
 
+        public volatile int LastData;          // Environment.TickCount останнього шматка з мікрофона
+        public int StartedAt, Restarts;
+
         void OnData(short[] inp)
         {
+            LastData = Environment.TickCount;
             if (outBuf.Length != inp.Length) outBuf = new short[inp.Length];
             E.Process(inp, outBuf, !PttEnabled || PttDown);
             lock (gate)

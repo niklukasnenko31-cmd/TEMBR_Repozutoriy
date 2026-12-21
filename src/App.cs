@@ -85,6 +85,24 @@ namespace Tembr
             RaiseState();
         }
 
+        int watchT;
+        /// <summary>
+        /// Сторож звуку: якщо мікрофон не відкрився (Windows ще не підготувала пристрої)
+        /// або перестав давати звук, перезапускаємо його самі, не чекаючи, поки людина щось натисне.
+        /// </summary>
+        void WatchAudio()
+        {
+            if (++watchT < 50) return;      // раз на секунду
+            watchT = 0;
+            int now = Environment.TickCount;
+            bool dead = !Host.Running || unchecked(now - Host.LastData) > 1500;
+            if (!dead || unchecked(now - Host.StartedAt) < 3000) return;
+            Host.Restarts++;
+            Host.Start(S);
+            if (!Host.Running) Host.StartedAt = Environment.TickCount;   // наступна спроба — через 3 с
+            RaiseState();
+        }
+
         public void RestartAudio()
         {
             Host.Start(S);
@@ -336,10 +354,11 @@ namespace Tembr
             // «Натисни й говори»: стан клавіші чи кнопки миші
             if (Host.PttEnabled && !hotkeysSuspended)
                 Host.PttDown = (Native.GetAsyncKeyState(S.PttKey) & 0x8000) != 0;
+            WatchAudio();
             if (S.AutoUpdate && Updater.Available)
             {
                 updateT -= 0.02f;
-                if (updateT <= 0) { updateT = 6 * 3600; CheckUpdates(false); }
+                if (updateT <= 0) { updateT = 10 * 60; CheckUpdates(false); }      // кожні 10 хвилин
             }
         }
 
@@ -348,6 +367,8 @@ namespace Tembr
         {
             if (form == null || form.IsDisposed) form = new MainForm(this);
             if (!form.Visible) form.Show();
+            // відкрили вікно — заодно глянемо, чи не вийшла нова версія (не частіше ніж раз на хвилину)
+            if (S.AutoUpdate && Updater.Available && updateT < 10 * 60 - 60) updateT = 1;
             if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
             form.Activate();
         }
