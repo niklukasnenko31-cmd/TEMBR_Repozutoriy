@@ -1,0 +1,52 @@
+name: Build Tembr.exe
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $proj = Get-ChildItem -Recurse -Filter Tembr.csproj | Select-Object -First 1
+          dotnet build $proj.FullName -c Release -o out -p:Version=0.1.${{ github.run_number }} -p:TembrRepo=${{ github.repository }}
+          Copy-Item out/Tembr.exe Tembr.exe
+          $hash = (Get-FileHash Tembr.exe -Algorithm SHA256).Hash
+          $notes = @"
+          Tembr.exe зібрано автоматично на серверах GitHub із відкритого коду цього репозиторію. Журнал збірки видно у вкладці Actions.
+
+          - Без встановлення: завантажте й запустіть. У програмі є кнопка «Встановити» з ярликами.
+          - Для ігор і Discord потрібен безкоштовний VB-Audio Virtual Cable: vb-audio.com/Cable
+          - Звук обробляється лише на вашому комп'ютері. В інтернет програма звертається лише до github.com, щоб перевірити оновлення.
+
+          SHA-256: $hash
+
+          Перевірити файл антивірусами можна на virustotal.com.
+          "@
+          $notes | Out-File -FilePath notes.md -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tembr-exe
+          path: Tembr.exe
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tembr-1.${{ github.run_number }}
+          # слово «бета» (або beta) в описі коміту — збірка піде лише розробникам і тестерам
+          name: Тембр 0.1.${{ github.run_number }}${{ (contains(github.event.head_commit.message, 'beta') || contains(github.event.head_commit.message, 'бета')) && ' бета' || '' }}
+          prerelease: ${{ contains(github.event.head_commit.message, 'beta') || contains(github.event.head_commit.message, 'бета') }}
+          body_path: notes.md
+          files: Tembr.exe
