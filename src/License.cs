@@ -31,6 +31,9 @@ namespace Tembr
         public static Info Current { get; private set; }
         public static string Error = "";
 
+        /// <summary>Лише розробник (і власник): інструменти для роботи над програмою.</summary>
+        public static bool IsDeveloper => Current != null && (Current.Owner || Current.Role == "dev");
+        /// <summary>Розробник або тестер: вкладка «Розробка», бета-версії, експериментальні голоси.</summary>
         public static bool IsDev => Current != null && (Current.Owner || Current.Role == "dev" || Current.Role == "test");
         public static bool IsPro => Current != null;
 

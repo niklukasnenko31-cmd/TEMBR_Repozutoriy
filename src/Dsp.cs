@@ -40,6 +40,23 @@ namespace Tembr
         public float Get(string k) => (float)typeof(Voice).GetField(k).GetValue(this);
         public void Set(string k, float v) => typeof(Voice).GetField(k).SetValue(this, v);
 
+        public static string[] ParamKeys => Keys;
+
+        /// <summary>Рядок коду для списку вбудованих голосів (для розробників).</summary>
+        public string ToCode()
+        {
+            var def = new Voice();
+            var parts = new List<string>();
+            foreach (var k in Keys)
+            {
+                float v = Get(k);
+                if (Math.Abs(v - def.Get(k)) < 1e-4f) continue;
+                string s = v.ToString("0.###", CultureInfo.InvariantCulture);
+                parts.Add("v." + k + " = " + s + (s.Contains(".") ? "f" : "") + ";");
+            }
+            return "B(\"" + (Cat ?? "Мої") + "\", \"" + (Art ?? "") + "\", \"" + Name + "\", v => { " + string.Join(" ", parts) + (parts.Count > 0 ? " " : "") + "}),";
+        }
+
         public string Serialize()
         {
             var parts = new List<string> { Name.Replace("|", "/").Replace("=", "-") };

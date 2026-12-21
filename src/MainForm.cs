@@ -660,17 +660,68 @@ namespace Tembr
             p.Controls.Add(chart);
             Section(p, "Бета-версії");
             ToggleRow(p, "Отримувати бета-версії", "Нові збірки приходять вам одразу, ще до того, як їх отримають усі", () => S.Beta, v => { S.Beta = v; S.Save(); app.CheckUpdates(true); });
+            if (License.IsDeveloper) BuildDevTools(p);
             Section(p, "Що дає ваш ключ");
-            InfoText(p, "• Бета-версії раніше за всіх (перемикач вище).\n" +
+            InfoText(p, "Тестер:\n" +
+                        "• Бета-версії раніше за всіх (перемикач вище).\n" +
                         "• Усі Pro-функції безкоштовно, коли вони з'являться.\n" +
                         "• Категорія «Експерименти» з сирими голосами: перевіряйте й кажіть, що залишити.\n" +
-                        "• Інструменти: діагностика, графік звуку наживо, журнал подій і звіт про баг одним кліком.");
+                        "• Діагностика, графік звуку наживо, журнал подій і звіт про баг одним кліком.\n\n" +
+                        "Розробник — усе те саме, плюс:\n" +
+                        "• Код голосу: налаштуйте голос у Конструкторі й скопіюйте готовий рядок коду.\n" +
+                        "• Обмін голосами між розробниками через буфер обміну.\n" +
+                        "• Тестовий тон, щоб перевірити кабель без мікрофона, і швидкий доступ до журналу.");
             ButtonRow(p, "Папка налаштувань і логів", null, "Відкрити", () =>
             {
                 try { Directory.CreateDirectory(Settings.FolderPath); Process.Start("explorer.exe", Settings.FolderPath); } catch { }
             });
             InfoText(p, "Розділ видно лише з ключем розробника чи тестера. Знайшли помилку — скопіюйте звіт, опишіть, що робили, і надішліть разом зі скриншотом.");
             p.VisibleChanged += (o, e) => { if (p.Visible) devInfo.Text = Diagnostics(); };
+        }
+
+        /// <summary>Інструменти лише для розробників.</summary>
+        void BuildDevTools(FlowLayoutPanel p)
+        {
+            Section(p, "Для розробників");
+            ButtonRow(p, "Код поточного голосу", "Налаштуйте голос у Конструкторі, а тут скопіюйте рядок коду, щоб додати його у вбудовані", "Копіювати код", () =>
+            {
+                var v = app.Working;
+                try { Clipboard.SetText(v.ToCode() + Environment.NewLine + "// " + v.Serialize()); } catch { }
+                Msg("Код голосу «" + v.Name + "» скопійовано.\nДругий рядок можна передати іншому розробнику: він вставить його кнопкою «Вставити голос».");
+            }, true);
+            ButtonRow(p, "Вставити голос", "Завантажує голос, скопійований іншим розробником, у Конструктор", "Вставити", () =>
+            {
+                string t = "";
+                try { t = Clipboard.GetText(); } catch { }
+                string line = null;
+                foreach (var l in t.Split('\n'))
+                {
+                    string s = l.Trim();
+                    if (s.StartsWith("//")) s = s.Substring(2).Trim();
+                    if (s.Contains("|") && s.Contains("=")) { line = s; break; }
+                }
+                if (line == null) { Msg("У буфері обміну немає голосу. Скопіюйте його кнопкою «Копіювати код»."); return; }
+                var nv = Voice.Parse(line);
+                foreach (var k in Voice.ParamKeys) app.Working.Set(k, nv.Get(k));
+                app.WorkingChanged();
+                OnVoiceChanged();
+                Log.W("Розробник вставив голос «" + nv.Name + "»");
+                Msg("Голос «" + nv.Name + "» завантажено. Відкрийте Конструктор, щоб зберегти його чи підправити.");
+            });
+            ButtonRow(p, "Тестовий тон", "2 секунди сигналу 440 Гц у віртуальний мікрофон: перевірка кабелю без мікрофона", "Відтворити", () =>
+            {
+                var tone = new float[Engine.SR * 2];
+                for (int i = 0; i < tone.Length; i++)
+                {
+                    float env = Math.Min(1f, Math.Min(i, tone.Length - i) / 2400f);    // плавний початок і кінець, без клацань
+                    tone[i] = (float)Math.Sin(2 * Math.PI * 440 * i / Engine.SR) * 0.3f * env;
+                }
+                app.Host.E.Play(tone, 1);
+            });
+            ButtonRow(p, "Журнал подій", "Відкриває log.txt у Блокноті", "Відкрити", () =>
+            {
+                try { if (!File.Exists(Log.FilePath)) Log.W("Журнал створено"); Process.Start("notepad.exe", "\"" + Log.FilePath + "\""); } catch { }
+            });
         }
 
         string Diagnostics()
