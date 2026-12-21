@@ -9,6 +9,7 @@ namespace Tembr
         public readonly Engine E = new Engine();
         WaveIn input;
         WaveOut cable, monitor;
+        SmoothOut cableS, monitorS;
         WavWriter rec;
         short[] outBuf = new short[0];
         readonly object gate = new object();
@@ -22,10 +23,13 @@ namespace Tembr
 
         public const int Block = 480;    // 10 мс при 48 кГц
 
+        bool timerRes;
+
         public void Start(Settings S)
         {
             Stop();
             Error = "";
+            if (!timerRes) { Native.timeBeginPeriod(1); timerRes = true; }    // точніший таймер Windows для рівного звуку
             try
             {
                 var ins = Devices.Inputs();
@@ -45,16 +49,17 @@ namespace Tembr
 
                 lock (gate)
                 {
-                    if (outDev >= 0) cable = new WaveOut(outDev, Engine.SR, Block, 16, 6, 2);
+                    if (outDev >= 0) { cable = new WaveOut(outDev, Engine.SR, Block, 24, 12, 3); cableS = new SmoothOut(cable, 3); }
                     if (S.Monitor)
                     {
                         int mon = Devices.Find(outs, S.MonitorDevice);
                         if (mon < 0) for (int i = 0; i < outs.Count; i++) if (!Devices.IsCable(outs[i])) { mon = i; break; }
                         MonitorName = mon >= 0 ? outs[mon] : "";
-                        monitor = new WaveOut(mon, Engine.SR, Block, 16, 6, 2);
+                        monitor = new WaveOut(mon, Engine.SR, Block, 24, 12, 3);
+                        monitorS = new SmoothOut(monitor, 3);
                     }
                 }
-                input = new WaveIn(inDev, Engine.SR, Block, 6);
+                input = new WaveIn(inDev, Engine.SR, Block, 8);
                 input.Data = OnData;
                 Running = true;
                 if (!CableFound) Error = "Віртуальний кабель VB-Audio не знайдено. Голос чутно лише в навушниках (якщо ввімкнено прослуховування).";
@@ -72,17 +77,8 @@ namespace Tembr
             E.Process(inp, outBuf, !PttEnabled || PttDown);
             lock (gate)
             {
-                cable?.Write(outBuf);
-                if (monitor != null)
-                {
-                    if (MonitorVol >= 0.999f) monitor.Write(outBuf);
-                    else
-                    {
-                        var m = new short[outBuf.Length];
-                        for (int i = 0; i < m.Length; i++) m[i] = (short)(outBuf[i] * MonitorVol);
-                        monitor.Write(m);
-                    }
-                }
+                cableS?.Push(outBuf);
+                if (monitorS != null) { monitorS.Volume = MonitorVol; monitorS.Push(outBuf); }
                 rec?.Write(outBuf);
             }
         }
@@ -118,6 +114,8 @@ namespace Tembr
             input?.Dispose(); input = null;
             lock (gate)
             {
+                cableS?.Dispose(); cableS = null;
+                monitorS?.Dispose(); monitorS = null;
                 cable?.Dispose(); cable = null;
                 monitor?.Dispose(); monitor = null;
             }
@@ -127,6 +125,7 @@ namespace Tembr
         {
             StopRecording();
             Stop();
+            if (timerRes) { Native.timeEndPeriod(1); timerRes = false; }
         }
     }
 }

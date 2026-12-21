@@ -163,12 +163,16 @@ namespace Tembr
         readonly bool[] used;
         readonly int block, maxQueue;
         readonly object gate = new object();
+        readonly AutoResetEvent ev = new AutoResetEvent(false);
+
+        /// <summary>Сигнал від Windows: черговий шматок звуку дограно.</summary>
+        public WaitHandle Done => ev;
 
         public WaveOut(int device, int sr, int block, int buffers, int maxQueue, int prime)
         {
             this.block = block; this.maxQueue = maxQueue;
             var fmt = Fmt.Mono16(sr);
-            int r = Native.waveOutOpen(out h, (IntPtr)device, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
+            int r = Native.waveOutOpen(out h, (IntPtr)device, ref fmt, ev.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, Native.CALLBACK_EVENT);
             if (r != 0) throw new Exception("не вдалося відкрити пристрій виводу (код " + r + ")");
             hdrs = new IntPtr[buffers]; datas = new IntPtr[buffers]; used = new bool[buffers];
             for (int i = 0; i < buffers; i++)
@@ -180,7 +184,12 @@ namespace Tembr
             for (int i = 0; i < prime; i++) Write(silence);   // невеликий запас, щоб звук не переривався
         }
 
-        int Pending()
+        public int Pending()
+        {
+            lock (gate) return PendingLocked();
+        }
+
+        int PendingLocked()
         {
             int n = 0;
             for (int i = 0; i < hdrs.Length; i++)
@@ -191,12 +200,14 @@ namespace Tembr
             return n;
         }
 
+        public int Block => block;
+
         public void Write(short[] data)
         {
             lock (gate)
             {
                 if (h == IntPtr.Zero) return;
-                if (Pending() >= maxQueue) return;     // черга переповнена: пропускаємо блок, щоб не росла затримка
+                if (PendingLocked() >= maxQueue) return;      // крайній випадок: черга переповнена
                 for (int i = 0; i < hdrs.Length; i++)
                 {
                     if (used[i]) continue;
@@ -223,6 +234,95 @@ namespace Tembr
                 Native.waveOutClose(h);
                 h = IntPtr.Zero;
             }
+            ev.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Вирівнювач між мікрофоном і виходом. Їхні годинники трохи розходяться, тож замість того, щоб
+    /// викидати чи пропускати шматки звуку (це чути як клацання), він непомітно змінює швидкість
+    /// на частки відсотка й тримає чергу рівною.
+    /// </summary>
+    class SmoothOut : IDisposable
+    {
+        readonly WaveOut o;
+        readonly int block, target;
+        readonly float[] ring = new float[48000];
+        readonly short[] outBuf;
+        readonly object gate = new object();
+        readonly Thread th;
+        volatile bool run = true;
+        int tail, count;
+        double frac;
+        public volatile float Volume = 1;
+
+        // Підібрано на симуляції: без клацань при розбіжності годинників до 0,3 %, затримка близько 40–50 мс
+        const double Fill = 2.5, Gain = 0.006, MaxSkew = 0.006;
+
+        public SmoothOut(WaveOut output, int queueTarget)
+        {
+            o = output; block = output.Block; target = queueTarget;
+            outBuf = new short[block];
+            th = new Thread(Loop) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Tembr output" };
+            th.Start();
+        }
+
+        public void Push(short[] s)
+        {
+            lock (gate)
+            {
+                int n = ring.Length;
+                foreach (var v in s)
+                {
+                    if (count >= n) { tail = (tail + 1) % n; count--; }   // захист від переповнення
+                    ring[(tail + count) % n] = v;
+                    count++;
+                }
+            }
+        }
+
+        void Loop()
+        {
+            while (run)
+            {
+                o.Done.WaitOne(4);          // прокидаємось, щойно Windows дограла шматок
+                try { Pump(); } catch { }
+            }
+        }
+
+        void Pump()
+        {
+            int n = ring.Length;
+            while (run && o.Pending() < target)
+            {
+                lock (gate)
+                {
+                    if (count < block * 1.01 + 2) return;
+                    double ratio = 1 + Math.Max(-MaxSkew, Math.Min(MaxSkew, (count - Fill * block) / block * Gain));
+                    float vol = Volume;
+                    for (int i = 0; i < block; i++)
+                    {
+                        double pos = frac + i * ratio;
+                        int idx = (int)pos;
+                        float t = (float)(pos - idx);
+                        float a = ring[(tail + idx) % n], b = ring[(tail + idx + 1) % n];
+                        float v = (a + (b - a) * t) * vol;
+                        outBuf[i] = (short)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+                    }
+                    double adv = frac + block * ratio;
+                    int used = Math.Min(count, (int)adv);
+                    frac = adv - (int)adv;
+                    tail = (tail + used) % n;
+                    count -= used;
+                }
+                o.Write(outBuf);
+            }
+        }
+
+        public void Dispose()
+        {
+            run = false;
+            th.Join(200);
         }
     }
 

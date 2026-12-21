@@ -70,6 +70,8 @@ namespace Tembr
         [DllImport("winmm.dll")] public static extern int waveInReset(IntPtr h);
         [DllImport("winmm.dll")] public static extern int waveInClose(IntPtr h);
 
+        [DllImport("winmm.dll")] public static extern int timeBeginPeriod(int ms);
+        [DllImport("winmm.dll")] public static extern int timeEndPeriod(int ms);
         [DllImport("winmm.dll")] public static extern int waveOutGetNumDevs();
         [DllImport("winmm.dll", CharSet = CharSet.Unicode, EntryPoint = "waveOutGetDevCapsW")]
         public static extern int waveOutGetDevCaps(IntPtr id, ref WAVEOUTCAPS caps, int size);
