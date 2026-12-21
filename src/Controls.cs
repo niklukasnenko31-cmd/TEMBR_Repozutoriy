@@ -302,6 +302,7 @@ namespace Tembr
         int combo;
         bool capturing;
         public bool Busy;
+        public string EmptyText = "";
         public event EventHandler ComboChanged;
         public event EventHandler CaptureChanged;
         public bool Capturing => capturing;
@@ -373,7 +374,8 @@ namespace Tembr
                 using (var b = new SolidBrush(Theme.Bg)) g.FillPath(b, p);
                 using (var pen = new Pen(border, capturing ? 2f : 1f)) g.DrawPath(pen, p);
             }
-            string text = capturing ? "Натисніть комбінацію…" : Busy ? Hotkeys.Text(combo) + "  (зайнято)" : Hotkeys.Text(combo);
+            string text = capturing ? "Натисніть комбінацію…" : Busy ? Hotkeys.Text(combo) + "  (зайнято)"
+                : combo == 0 && EmptyText.Length > 0 ? EmptyText : Hotkeys.Text(combo);
             TextRenderer.DrawText(g, text, Font, ClientRectangle,
                 capturing ? Theme.Accent : combo == 0 ? Theme.Mute : Busy ? Color.FromArgb(255, 140, 140) : Theme.Ink,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);

@@ -456,3 +456,222 @@ namespace Tembr
         }
     }
 }
+
+namespace Tembr
+{
+    /// <summary>
+    /// Мінімалістичний повзунок-смужка: назва всередині, значення праворуч у квадратику.
+    /// Тягніть мишкою вліво-вправо, крутіть коліщатко, подвійний клік повертає початкове значення.
+    /// </summary>
+    class SliderBar : DarkControl
+    {
+        public string Label = "";
+        public Ico? Icon;
+        public float Min, Max = 100, Step = 1, Default;
+        public Func<float, string> Format = v => ((int)Math.Round(v)).ToString();
+        public event EventHandler ValueChanged;
+        float val;
+        bool drag, hover;
+        int downX;
+        float downVal;
+
+        public float Value
+        {
+            get { return val; }
+            set
+            {
+                float v = Math.Max(Min, Math.Min(Max, (float)(Math.Round(value / Step) * Step)));
+                if (Math.Abs(v - val) < 1e-6f) return;
+                val = v;
+                Invalidate();
+                var h = ValueChanged; if (h != null) h(this, EventArgs.Empty);
+            }
+        }
+
+        public SliderBar() { BackColor = Theme.Side; Cursor = Cursors.SizeWE; }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (e.Clicks >= 2) { Value = Default; return; }
+            drag = true; downX = e.X; downVal = val; Capture = true;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (!drag) return;
+            float w = Math.Max(1, Width - Height * 1.3f);
+            Value = downVal + (e.X - downX) / w * (Max - Min);
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { drag = false; Capture = false; }
+        protected override void OnMouseWheel(MouseEventArgs e) { Value += Math.Sign(e.Delta) * Step; }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            float vw = Height * 1.3f;                              // квадратик зі значенням
+            var bar = new RectangleF(0.5f, 0.5f, Width - vw - 4, Height - 1);
+            var box = new RectangleF(Width - vw, 0.5f, vw - 0.5f, Height - 1);
+            using (var p = Theme.Round(bar, 6)) using (var b = new SolidBrush(Color.FromArgb(26, 28, 38))) g.FillPath(b, p);
+            float u = (val - Min) / Math.Max(1e-6f, Max - Min);
+            if (u > 0.002f)
+            {
+                var fr = new RectangleF(bar.X, bar.Y, bar.Width * u, bar.Height);
+                using (var p = Theme.Round(fr, 6))
+                using (var b = new LinearGradientBrush(new RectangleF(bar.X, bar.Y, bar.Width, bar.Height),
+                           Color.FromArgb(hover || drag ? 70 : 52, 139, 92, 246), Color.FromArgb(hover || drag ? 90 : 66, 236, 72, 153), 0f))
+                    g.FillPath(b, p);
+                // тонка смужка-позначка на межі заповнення
+                using (var pen = new Pen(Color.FromArgb(200, 255, 255, 255), 2f)) g.DrawLine(pen, fr.Right - 1, fr.Top + 6, fr.Right - 1, fr.Bottom - 6);
+            }
+            using (var p = new Pen(hover || drag ? Theme.Line : Color.FromArgb(36, 39, 52))) using (var path = Theme.Round(bar, 6)) g.DrawPath(p, path);
+            float tx = 12;
+            if (Icon.HasValue)
+            {
+                float s = Height * 0.46f;
+                Icons.Draw(g, Icon.Value, new RectangleF(10, (Height - s) / 2, s, s), Theme.Ink, 1.6f);
+                tx = 14 + s;
+            }
+            TextRenderer.DrawText(g, Label, Font, new Rectangle((int)tx, 0, (int)(bar.Width - tx - 6), Height), Theme.Ink,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            using (var p = Theme.Round(box, 6)) using (var b = new SolidBrush(Color.FromArgb(20, 21, 29))) g.FillPath(b, p);
+            using (var p = new Pen(Color.FromArgb(36, 39, 52))) using (var path = Theme.Round(box, 6)) g.DrawPath(p, path);
+            TextRenderer.DrawText(g, Format(val), Font, Rectangle.Round(box), Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+    }
+
+    /// <summary>
+    /// Шапка правої панелі: банер у кольорах голосу, велика аватарка з кнопкою «скинути»,
+    /// назва й підпис, а справа вгорі — перемикачі «Налаштування голосу» і «Запис».
+    /// </summary>
+    class VoiceCard : DarkControl
+    {
+        public Func<Voice> V = () => null;
+        public Func<string> Title = () => "", Sub = () => "";
+        public Func<bool> Glow = () => true, Recording = () => false;
+        public Action ResetClick, RecordClick;
+        RectangleF reset, rec, sliders;
+        int hot = -1;
+        float t;
+        readonly Timer anim = new Timer { Interval = 50 };
+        readonly ToolTip tip = new ToolTip();
+
+        public VoiceCard()
+        {
+            BackColor = Theme.Side;
+            Cursor = Cursors.Default;
+            anim.Tick += (o, e) => { t += 0.05f; if (Recording()) Invalidate(); };
+            anim.Start();
+        }
+
+        int Hit(Point p)
+        {
+            if (reset.Contains(p)) return 0;
+            if (rec.Contains(p)) return 1;
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int h = Hit(e.Location);
+            if (h != hot)
+            {
+                hot = h;
+                Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+                tip.SetToolTip(this, h == 0 ? "Скинути зміни голосу" : h == 1 ? (Recording() ? "Зупинити запис" : "Записати свій голос") : "");
+                Invalidate();
+            }
+        }
+        protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            int h = Hit(e.Location);
+            if (h == 0) ResetClick?.Invoke();
+            else if (h == 1) RecordClick?.Invoke();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            var v = V();
+            if (v == null) return;
+            float W = Width, bannerH = Height * 0.52f;
+            var banner = new RectangleF(0, 0, W, bannerH);
+            // банер: розмиті кольорові хвилі в барвах голосу
+            using (var clip = Theme.Round(new RectangleF(0, 0, W, bannerH + 20), 14))
+            {
+                g.SetClip(clip);
+                g.SetClip(banner, CombineMode.Intersect);
+                using (var b = new LinearGradientBrush(banner, Color.FromArgb(32, 22, 70), Color.FromArgb(14, 15, 22), 90f)) g.FillRectangle(b, banner);
+                for (int i = 0; i < 4; i++)
+                {
+                    float cx = W * (0.25f + i * 0.22f), cy = bannerH * (0.35f + 0.25f * (i % 2)), r = bannerH * (0.65f + 0.15f * i);
+                    using (var path = new GraphicsPath())
+                    {
+                        path.AddEllipse(cx - r, cy - r, r * 2, r * 2);
+                        Color c = i % 2 == 0 ? Theme.Accent : Theme.Accent2;
+                        using (var pb = new PathGradientBrush(path))
+                        {
+                            pb.CenterColor = Color.FromArgb(90, c);
+                            pb.SurroundColors = new[] { Color.FromArgb(0, c) };
+                            g.FillPath(pb, path);
+                        }
+                    }
+                }
+                using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255), 1.4f))
+                    for (int k = 0; k < 5; k++)
+                    {
+                        var pts = new PointF[24];
+                        for (int i = 0; i < pts.Length; i++)
+                        {
+                            float x = W * i / (pts.Length - 1);
+                            pts[i] = new PointF(x, bannerH * 0.55f + (float)Math.Sin(i * 0.55 + k * 0.9) * bannerH * (0.1f + k * 0.04f));
+                        }
+                        g.DrawCurve(pen, pts);
+                    }
+                g.ResetClip();
+            }
+            // перемикачі справа вгорі: налаштування (активне) і запис
+            float bs = Height * 0.16f, by = 12;
+            rec = new RectangleF(W - bs - 12, by, bs, bs);
+            sliders = new RectangleF(rec.Left - bs - 6, by, bs, bs);
+            using (var p = Theme.Round(sliders, 8)) using (var b = new SolidBrush(Color.FromArgb(70, 72, 90))) g.FillPath(b, p);
+            Icons.Draw(g, Ico.Sliders, RectangleF.Inflate(sliders, -bs * 0.24f, -bs * 0.24f), Color.White, 1.8f);
+            bool recOn = Recording();
+            using (var p = Theme.Round(rec, 8))
+            using (var b = new SolidBrush(recOn ? Color.FromArgb(200, 40, 50) : hot == 1 ? Color.FromArgb(70, 72, 90) : Color.FromArgb(40, 42, 56)))
+                g.FillPath(b, p);
+            float rr = bs * (recOn ? 0.22f + 0.04f * (float)Math.Sin(t * 6) : 0.26f);
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, rec.X + bs / 2 - rr, rec.Y + bs / 2 - rr, rr * 2, rr * 2);
+            if (!recOn) using (var pen = new Pen(Color.White, 1.8f)) g.DrawEllipse(pen, rec.X + bs * 0.2f, rec.Y + bs * 0.2f, bs * 0.6f, bs * 0.6f);
+
+            // аватарка, що заходить на банер
+            float d = Height * 0.42f;
+            var av = new RectangleF(16, bannerH - d * 0.55f, d, d);
+            using (var b = new SolidBrush(BackColor)) g.FillEllipse(b, RectangleF.Inflate(av, 5, 5));
+            Avatars.Draw(g, v, av, Glow());
+            // кнопка «скинути» на аватарці
+            float rs = d * 0.3f;
+            reset = new RectangleF(av.Right - rs * 0.85f, av.Bottom - rs * 0.85f, rs, rs);
+            using (var p = Theme.Round(reset, 6)) using (var b = new SolidBrush(hot == 0 ? Theme.Accent : Color.FromArgb(46, 48, 62))) g.FillPath(b, p);
+            Icons.Draw(g, Ico.Update, RectangleF.Inflate(reset, -rs * 0.2f, -rs * 0.2f), Color.White, 1.6f);
+
+            // назва й підпис
+            using (var f = new Font("Segoe UI Semibold", Math.Max(9f, Height * 0.07f), GraphicsUnit.Pixel))
+            {
+                var tr = new Rectangle(16, (int)(av.Bottom + 8), (int)W - 32, (int)(f.Height * 1.3f));
+                TextRenderer.DrawText(g, Title(), f, tr, Color.White, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                using (var fs = new Font("Segoe UI", Math.Max(8f, Height * 0.05f), FontStyle.Italic, GraphicsUnit.Pixel))
+                    TextRenderer.DrawText(g, Sub(), fs, new Point(16, tr.Bottom), Theme.Mute);
+            }
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) { anim.Dispose(); tip.Dispose(); } base.Dispose(disposing); }
+    }
+}

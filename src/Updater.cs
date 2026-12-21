@@ -23,7 +23,7 @@ namespace Tembr
         {
             public int Build;
             public string Tag, Url, Sha, Notes;
-            public string Version => "1.0." + Build;
+            public string Version => "0.1." + Build;
         }
 
         public static string Repo
