@@ -1,0 +1,39 @@
+name: Build Tembr.exe
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $proj = Get-ChildItem -Recurse -Filter Tembr.csproj | Select-Object -First 1
+          dotnet build $proj.FullName -c Release -o out -p:Version=1.0.${{ github.run_number }} -p:TembrRepo=${{ github.repository }}
+          Copy-Item out/Tembr.exe Tembr.exe
+          $hash = (Get-FileHash Tembr.exe -Algorithm SHA256).Hash
+          "Tembr.exe зібрано автоматично на GitHub з відкритого коду.`n`nSHA-256: $hash" | Out-File -FilePath notes.md -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tembr-exe
+          path: Tembr.exe
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tembr-1.${{ github.run_number }}
+          name: Тембр 1.0.${{ github.run_number }}
+          body_path: notes.md
+          files: Tembr.exe
