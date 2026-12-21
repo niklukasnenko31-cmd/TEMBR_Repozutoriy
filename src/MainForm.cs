@@ -439,7 +439,7 @@ namespace Tembr
                 if (q.Length > 0 && v.Name.ToLowerInvariant().IndexOf(q) < 0) continue;
                 if (q.Length == 0 && category != "Усі")
                 {
-                    if (category == "Улюблені" ? !app.IsFavorite(v) : category == "Pro" ? !v.Pro : v.Cat != category) continue;
+                    if (category == "Улюблені" ? !app.IsFavorite(v) : category == "Pro" ? !v.Pro : category == "Популярні" ? !v.IsPopular : v.Cat != category) continue;
                 }
                 var vv = v;
                 int key = app.VoiceKey(v);
@@ -711,6 +711,9 @@ namespace Tembr
             var chart = new LiveChart { Font = fSmall, Height = Px(190), Margin = new Padding(Px(12), Px(3), Px(12), Px(3)),
                 Latency = () => app.Host.LatencyMs, Underruns = () => app.Host.Underruns };
             p.Controls.Add(chart);
+            Section(p, "Перегляд");
+            ToggleRow(p, "Показати як без Pro", "Бачити замочки й 15-секундну пробу так, як їх бачать звичайні люди", () => S.PreviewFree,
+                v => { S.PreviewFree = v; S.Save(); License.PreviewFree = v; FillGrid(); card?.Invalidate(); });
             Section(p, "Бета-версії");
             ToggleRow(p, "Отримувати бета-версії", "Нові збірки приходять вам одразу, ще до того, як їх отримають усі", () => S.Beta, v => { S.Beta = v; S.Save(); app.CheckUpdates(true); });
             if (License.IsDeveloper) BuildDevTools(p);

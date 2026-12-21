@@ -35,7 +35,9 @@ namespace Tembr
         public static bool IsDeveloper => Current != null && (Current.Owner || Current.Role == "dev");
         /// <summary>Розробник або тестер: вкладка «Розробка», бета-версії, експериментальні голоси.</summary>
         public static bool IsDev => Current != null && (Current.Owner || Current.Role == "dev" || Current.Role == "test");
-        public static bool IsPro => Current != null;
+        /// <summary>Для власника й розробників: показати програму так, як її бачить людина без Pro (з замочками).</summary>
+        public static bool PreviewFree;
+        public static bool IsPro => Current != null && !PreviewFree;
 
         public static string OwnerKeyPath => Path.Combine(Settings.FolderPath, "owner-private.key");
         public static bool HasOwnerKey => File.Exists(OwnerKeyPath);

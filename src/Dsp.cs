@@ -107,7 +107,24 @@ namespace Tembr
             return v;
         }
 
-        public static readonly string[] Categories = { "Усі", "Улюблені", "Pro", "Люди", "Глибокі", "Високі", "Роботи", "Жахи", "Техніка", "Простір", "Музика", "Фан", "Мої" };
+        /// <summary>Найпопулярніші голоси — завжди на початку, саме в такому порядку.</summary>
+        public static readonly string[] Popular =
+            { "Чистий мікрофон", "Глибокий", "Демон", "Банан", "Собор", "Бурундук", "Мегафон", "Печера", "Рація", "Монстр", "Вокзал" };
+
+        /// <summary>Вбудовані голоси: спершу популярні, далі безкоштовні, потім Pro.</summary>
+        public static List<Voice> Ordered()
+        {
+            var all = BuiltIns();
+            var list = new List<Voice>();
+            foreach (var n in Popular) { var v = all.Find(x => x.Name == n); if (v != null) list.Add(v); }
+            foreach (var v in all) if (!list.Contains(v) && !v.Pro) list.Add(v);
+            foreach (var v in all) if (!list.Contains(v)) list.Add(v);
+            return list;
+        }
+
+        public bool IsPopular => Builtin && Array.IndexOf(Popular, Name) >= 0;
+
+        public static readonly string[] Categories = { "Усі", "Популярні", "Улюблені", "Pro", "Люди", "Глибокі", "Високі", "Роботи", "Жахи", "Техніка", "Простір", "Музика", "Фан", "Мої" };
 
         /// <summary>Сирі голоси, які бачать лише розробники й тестери (категорія «Експерименти»).</summary>
         public static List<Voice> Experimental() => new List<Voice>
@@ -128,6 +145,7 @@ namespace Tembr
             B("Високі", "up", "Вищий", v => { v.Pitch = 4; v.Formant = 3; }),
             B("Глибокі", "down", "Нижчий", v => { v.Pitch = -5; v.Formant = -2.5f; }),
             B("Високі", "baby", "Дитячий", v => { v.Target = 290; v.Formant = 5; v.Treble = 2; }),
+            B("Фан", "banana", "Банан", v => { v.Pitch = 5; v.Formant = 6; v.Vibrato = 0.25f; v.VibRate = 7.5f; v.Treble = 2; }),
             B("Високі", "chipmunk", "Бурундук", v => { v.Pitch = 11; v.Formant = 8; }),
             B("Високі", "elf", "Ельф", v => { v.Pitch = 5; v.Formant = 6; v.Chorus = 0.35f; v.Reverb = 0.15f; }),
             B("Глибокі", "giant", "Велетень", v => { v.Pitch = -8; v.Formant = -6; v.Reverb = 0.25f; v.Room = 0.8f; v.Bass = 4; }),

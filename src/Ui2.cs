@@ -24,6 +24,24 @@ namespace Tembr
             { "Фан", new[] { Color.FromArgb(250, 204, 21), Color.FromArgb(234, 88, 12) } },
         };
 
+        static readonly Dictionary<string, Image> pictures = new Dictionary<string, Image>();
+
+        /// <summary>Картинка голосу, вшита в програму (art.&lt;назва&gt;.png), або null.</summary>
+        public static Image Picture(string art)
+        {
+            if (string.IsNullOrEmpty(art)) return null;
+            Image img;
+            if (pictures.TryGetValue(art, out img)) return img;
+            try
+            {
+                using (var s = typeof(Avatars).Assembly.GetManifestResourceStream("art." + art + ".png"))
+                    if (s != null) using (var b = new Bitmap(s)) img = new Bitmap(b);
+            }
+            catch { img = null; }
+            pictures[art] = img;
+            return img;
+        }
+
         public static void Draw(Graphics g, Voice v, RectangleF r, bool glow, bool locked = false)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -46,6 +64,20 @@ namespace Tembr
             using (var b = new SolidBrush(Color.FromArgb(24, 25, 32))) g.FillEllipse(b, r);
             var outer = r;
             r = RectangleF.Inflate(r, -r.Width * 0.06f, -r.Height * 0.06f);
+            var pic = Picture(v.Art);
+            if (pic != null)
+            {
+                // намальована картинка голосу в колі
+                var state = g.Save();
+                using (var clip = new GraphicsPath()) { clip.AddEllipse(r); g.SetClip(clip); }
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(pic, r);
+                g.Restore(state);
+                if (glow) using (var p = new Pen(Color.White, Math.Max(2f, outer.Width / 34f))) g.DrawEllipse(p, outer);
+                if (locked) DrawLock(g, outer);
+                return;
+            }
             using (var b = new LinearGradientBrush(r, c[0], c[1], 45f)) g.FillEllipse(b, r);
             // світлий відблиск зверху
             using (var path = new GraphicsPath())

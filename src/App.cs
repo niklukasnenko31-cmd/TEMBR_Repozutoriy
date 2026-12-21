@@ -30,7 +30,8 @@ namespace Tembr
         {
             S = Settings.Load();
             License.Load(S.LicenseKey);
-            Voices.AddRange(Voice.BuiltIns());
+            License.PreviewFree = S.PreviewFree && License.IsDev;
+            Voices.AddRange(Voice.Ordered());
             if (License.IsDev) Voices.AddRange(Voice.Experimental());
             Log.W("Запуск Тембр " + Updater.VersionText + (License.Current != null ? ", ключ: " + License.Current.RoleText : ""));
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.W("ЗБІЙ: " + e.ExceptionObject);
