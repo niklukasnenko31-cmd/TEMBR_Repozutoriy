@@ -39,6 +39,7 @@ namespace Tembr
             Sounds = Settings.LoadSounds();
             foreach (var v in Voices) if (!v.Builtin) v.Cat = "Мої";
             Selected = Voices.Find(v => v.Name == S.VoiceName) ?? Voices[0];
+            if (Locked(Selected)) Selected = Voices[0];
             Host.E.V = Selected.Clone();
             ApplyAudio();
             Host.Start(S);
@@ -129,12 +130,42 @@ namespace Tembr
         public Voice Working => Host.E.V;
         public void WorkingChanged() { Host.E.Version++; }
 
+        // ---------- Pro ----------
+        /// <summary>Pro-голос, а Pro немає: доступна лише проба.</summary>
+        public bool Locked(Voice v) => v != null && v.Pro && !License.IsPro;
+        Voice trialBack;            // до якого голосу повернутися після проби
+        int trialEnd;               // коли закінчиться проба (Environment.TickCount), 0 — проби немає
+        public const int TrialSeconds = 15;
+        public int TrialLeft => trialEnd == 0 ? 0 : Math.Max(0, (trialEnd - Environment.TickCount + 999) / 1000);
+        /// <summary>Коротке повідомлення для вікна (проба, обмеження Pro).</summary>
+        public event Action<string> Notice;
+        void Say(string text)
+        {
+            var h = Notice; if (h != null) h(text);
+            if (form == null || !form.Visible) tray.ShowBalloonTip(2500, "Тембр", text, ToolTipIcon.None);
+        }
+
+        void TrialTick()
+        {
+            if (trialEnd == 0 || unchecked(Environment.TickCount - trialEnd) < 0) return;
+            trialEnd = 0;
+            SelectVoice(trialBack != null && Voices.Contains(trialBack) ? trialBack : Voices[0]);
+            Say("Проба закінчилась. Pro-голоси відкриваються з Pro-версією.");
+        }
+
         public void SelectVoice(Voice v)
         {
+            if (Locked(v))
+            {
+                if (trialEnd == 0) trialBack = Locked(Selected) ? Voices[0] : Selected;
+                trialEnd = Environment.TickCount + TrialSeconds * 1000;
+                Say("Проба Pro-голосу «" + v.Name + "»: " + TrialSeconds + " секунд");
+            }
+            else trialEnd = 0;
             Selected = v;
             Host.E.V = v.Clone();
             Host.E.Version++;
-            S.VoiceName = v.Name;
+            if (!Locked(v)) S.VoiceName = v.Name;      // на старті Pro-голос без Pro не вмикається
             S.Save();
             var h = VoiceChanged; if (h != null) h();
             UpdateTray();
@@ -143,7 +174,11 @@ namespace Tembr
         public void StepVoice(int d)
         {
             int i = Voices.IndexOf(Selected);
-            i = (i + d + Voices.Count) % Voices.Count;
+            for (int k = 0; k < Voices.Count; k++)
+            {
+                i = (i + d + Voices.Count) % Voices.Count;
+                if (!Locked(Voices[i])) break;           // гарячі клавіші перемикають лише доступні голоси
+            }
             SelectVoice(Voices[i]);
             if (form == null || !form.Visible) tray.ShowBalloonTip(1500, "Тембр", Selected.Name, ToolTipIcon.None);
         }
@@ -157,6 +192,7 @@ namespace Tembr
 
         public Voice SaveWorkingAsNew(string name)
         {
+            if (Locked(Selected)) { Say("Pro-голос можна зберегти як свій лише з Pro-версією."); return null; }
             var v = Working.Clone();
             v.Name = UniqueName(name);
             v.Cat = "Мої";
@@ -361,6 +397,7 @@ namespace Tembr
             if (Host.PttEnabled && !hotkeysSuspended)
                 Host.PttDown = (Native.GetAsyncKeyState(S.PttKey) & 0x8000) != 0;
             WatchAudio();
+            TrialTick();
             if (S.AutoUpdate && Updater.Available)
             {
                 updateT -= 0.02f;

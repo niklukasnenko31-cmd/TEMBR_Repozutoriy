@@ -20,9 +20,11 @@ namespace Tembr
             { "Простір", new[] { Color.FromArgb(14, 165, 233), Color.FromArgb(30, 58, 138) } },
             { "Мої", new[] { Color.FromArgb(139, 92, 246), Color.FromArgb(236, 72, 153) } },
             { "Експерименти", new[] { Color.FromArgb(132, 204, 22), Color.FromArgb(21, 94, 63) } },
+            { "Музика", new[] { Color.FromArgb(217, 70, 239), Color.FromArgb(76, 29, 149) } },
+            { "Фан", new[] { Color.FromArgb(250, 204, 21), Color.FromArgb(234, 88, 12) } },
         };
 
-        public static void Draw(Graphics g, Voice v, RectangleF r, bool glow)
+        public static void Draw(Graphics g, Voice v, RectangleF r, bool glow, bool locked = false)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Color[] c;
@@ -40,6 +42,10 @@ namespace Tembr
                         g.FillPath(b, path);
                     }
                 }
+            // темна рамка навколо кульки
+            using (var b = new SolidBrush(Color.FromArgb(24, 25, 32))) g.FillEllipse(b, r);
+            var outer = r;
+            r = RectangleF.Inflate(r, -r.Width * 0.06f, -r.Height * 0.06f);
             using (var b = new LinearGradientBrush(r, c[0], c[1], 45f)) g.FillEllipse(b, r);
             // світлий відблиск зверху
             using (var path = new GraphicsPath())
@@ -52,9 +58,28 @@ namespace Tembr
                     g.FillPath(b, path);
                 }
             }
-            if (glow) using (var p = new Pen(Color.White, Math.Max(2f, r.Width / 34f))) g.DrawEllipse(p, r);
-            var a = RectangleF.Inflate(r, -r.Width * 0.22f, -r.Height * 0.22f);
-            Glyph(g, v, a);
+            if (glow) using (var p = new Pen(Color.White, Math.Max(2f, outer.Width / 34f))) g.DrawEllipse(p, outer);
+            if (GlyphData.Has(v.Art))
+            {
+                float gs = r.Width * 0.62f;
+                GlyphData.Draw(g, v.Art, new RectangleF(r.X + (r.Width - gs) / 2, r.Y + (r.Height - gs) / 2, gs, gs), Color.FromArgb(200, 20, 20, 40));
+            }
+            else Glyph(g, v, RectangleF.Inflate(r, -r.Width * 0.18f, -r.Height * 0.18f));
+            if (locked) DrawLock(g, outer);
+        }
+
+        /// <summary>Затемнення і замочок для Pro-голосу без Pro.</summary>
+        static void DrawLock(Graphics g, RectangleF r)
+        {
+            using (var b = new SolidBrush(Color.FromArgb(120, 8, 9, 12))) g.FillEllipse(b, r);
+            float lr = r.Width * 0.13f, lx = r.X + r.Width * 0.83f, ly = r.Y + r.Height * 0.83f;
+            using (var b = new SolidBrush(Color.FromArgb(30, 31, 40))) g.FillEllipse(b, lx - lr, ly - lr, lr * 2, lr * 2);
+            using (var p = new Pen(Color.White, Math.Max(1f, r.Width * 0.012f))) g.DrawEllipse(p, lx - lr, ly - lr, lr * 2, lr * 2);
+            float bw = lr * 0.95f, bh = lr * 0.7f;
+            using (var path = Theme.Round(new RectangleF(lx - bw / 2, ly - bh * 0.15f, bw, bh), lr * 0.12f))
+            using (var b = new SolidBrush(Color.White)) g.FillPath(b, path);
+            using (var p = new Pen(Color.White, Math.Max(1.2f, r.Width * 0.018f)))
+                g.DrawArc(p, lx - bw * 0.32f, ly - bh * 0.95f, bw * 0.64f, bh * 1.15f, 180, 180);
         }
 
         static void Glyph(Graphics g, Voice v, RectangleF r)
@@ -235,7 +260,7 @@ namespace Tembr
     class AvatarTile : DarkControl
     {
         public Voice V;
-        public bool Selected, Favorite;
+        public bool Selected, Favorite, Locked;
         public string Badge = "";
         bool hover;
         float grow;           // 0…1: наскільки аватарка збільшена під курсором
@@ -263,7 +288,7 @@ namespace Tembr
             var r = new RectangleF((Width - d) / 2, Width * 0.1f, d, d);
             float inf = Width * 0.03f * grow;
             r.Inflate(inf, inf);
-            Avatars.Draw(g, V, r, Selected);
+            Avatars.Draw(g, V, r, Selected, Locked);
             if (Favorite)
                 using (var b = new SolidBrush(Theme.Accent2))
                 {
@@ -274,7 +299,7 @@ namespace Tembr
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
             var tr = new Rectangle(0, (int)(r.Bottom + Width * 0.06f), Width, (int)(Font.Height * 1.3f));
-            TextRenderer.DrawText(g, V.Name, Font, tr, Selected ? Color.White : hover ? Theme.Ink : Color.FromArgb(200, 205, 220),
+            TextRenderer.DrawText(g, V.Name, Font, tr, Selected ? Color.White : hover ? Theme.Ink : Locked ? Color.FromArgb(125, 130, 148) : Color.FromArgb(200, 205, 220),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             if (Badge.Length > 0)
             {
@@ -846,5 +871,42 @@ namespace Tembr
                 }
             }
         }
+    }
+
+    /// <summary>Коротке повідомлення внизу, яке саме зникає.</summary>
+    class Toast : DarkControl
+    {
+        readonly Timer hide = new Timer { Interval = 3200 };
+        public Toast()
+        {
+            BackColor = Theme.Bg; Visible = false;
+            hide.Tick += (o, e) => { hide.Stop(); Visible = false; };
+        }
+
+        public void Show(string text)
+        {
+            Text = text;
+            Visible = true;
+            BringToFront();
+            Invalidate();
+            hide.Stop(); hide.Start();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            using (var p = Theme.Round(r, Height / 2f))
+            {
+                using (var b = new SolidBrush(Color.FromArgb(34, 36, 48))) g.FillPath(b, p);
+                using (var pen = new Pen(Theme.Accent, 1.5f)) g.DrawPath(pen, p);
+            }
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) hide.Dispose(); base.Dispose(disposing); }
     }
 }

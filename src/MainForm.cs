@@ -25,6 +25,10 @@ namespace Tembr
         readonly List<Chip> chips = new List<Chip>();
         readonly Timer uiTimer;
         readonly FlowLayoutPanel grid, chipBar;
+        Panel chipHost;
+        Chip chipL, chipR;
+        int chipScroll, lastTrial;
+        Toast toast;
         PromoBanner promo;
         bool promoHidden;
         readonly DockBar dock;
@@ -152,7 +156,7 @@ namespace Tembr
             promo.Closed = () => { promoHidden = true; promo.Visible = false; LayoutVoices(); };    // ховається до наступного запуску
             voicesPage.Controls.Add(promo);
 
-            chipBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoScroll = false };
+            chipBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoScroll = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
             var cats = new List<string>(Voice.Categories);
             if (License.IsDev) cats.Insert(cats.Count - 1, "Експерименти");    // сирі голоси для розробників і тестерів
             foreach (var c in cats)
@@ -165,7 +169,20 @@ namespace Tembr
                 chips.Add(chip);
                 chipBar.Controls.Add(chip);
             }
-            voicesPage.Controls.Add(chipBar);
+            // категорій багато: показуємо стрілки й прокручуємо рядок, як у Voicemod
+            chipHost = new Panel { BackColor = Theme.Bg };
+            chipHost.Controls.Add(chipBar);
+            chipL = new Chip { Text = "‹", Font = fRow, Size = new Size(Px(34), Px(34)) };
+            chipR = new Chip { Text = "›", Font = fRow, Size = new Size(Px(34), Px(34)) };
+            chipL.Click += (o, e) => ScrollChips(-Px(240));
+            chipR.Click += (o, e) => ScrollChips(Px(240));
+            chipHost.Controls.Add(chipL); chipHost.Controls.Add(chipR);
+            chipL.BringToFront(); chipR.BringToFront();
+            voicesPage.Controls.Add(chipHost);
+
+            toast = new Toast { Font = fRow };
+            host.Controls.Add(toast);            // поверх будь-якої сторінки
+            app.Notice += t => { PlaceToast(); toast.Show(t); };
 
             grid = new FlowLayoutPanel { BackColor = Theme.Bg, AutoScroll = true, WrapContents = true, Padding = new Padding(0, 0, 0, Px(120)) };
             grid.HandleCreated += (o, e) => { try { Native.SetWindowTheme(grid.Handle, "DarkMode_Explorer", null); } catch { } };
@@ -216,6 +233,8 @@ namespace Tembr
                 if (!Visible || WindowState == FormWindowState.Minimized) return;
                 meterIn.Tick(); meterOut.Tick();
                 if (currentPage == "Голоси") dock.Invalidate();
+                int tl = app.TrialLeft;
+                if (tl != lastTrial) { lastTrial = tl; card.Invalidate(); }
             };
             uiTimer.Start();
             Refresh2();
@@ -361,6 +380,7 @@ namespace Tembr
             foreach (var p in pages.Values) p.Visible = false;
             var pg = pages[name];
             pg.Visible = true; pg.BringToFront();
+            if (toast != null && toast.Visible) toast.BringToFront();
 
             currentPage = name;
             right.Visible = name == "Голоси";
@@ -376,11 +396,36 @@ namespace Tembr
             if (banner.Visible) { banner.SetBounds(pad, y, w, Px(98)); y += Px(112); }
             promo.Visible = !promoHidden;
             if (promo.Visible) { promo.SetBounds(pad, y, w, Px(104)); y += Px(118); }
-            chipBar.SetBounds(pad, y, w, Px(38)); y += Px(52);
+            chipHost.SetBounds(pad, y, w, Px(38)); y += Px(52);
+            LayoutChips();
             grid.SetBounds(pad, y, w + Px(8), Math.Max(Px(100), voicesPage.Height - y));
             int dw = Px(300), dh = Px(92);
             dock.SetBounds((voicesPage.Width - dw) / 2, voicesPage.Height - dh - Px(18), dw, dh);
             dock.BringToFront();
+            PlaceToast();
+        }
+
+        void PlaceToast()
+        {
+            if (toast == null) return;
+            int tw = Math.Min(host.Width - Px(48), Px(480));
+            toast.SetBounds((host.Width - tw) / 2, host.Height - Px(92) - Px(18) - Px(56), tw, Px(40));
+        }
+
+        void ScrollChips(int d) { chipScroll += d; LayoutChips(); }
+
+        void LayoutChips()
+        {
+            if (chipHost == null) return;
+            int w = chipHost.Width, full = chipBar.PreferredSize.Width;
+            bool over = full > w;
+            int max = over ? full - w + Px(40) : 0;
+            chipScroll = Math.Max(0, Math.Min(max, chipScroll));
+            chipBar.Location = new Point(-chipScroll + (chipScroll > 0 ? Px(40) : 0), 0);
+            chipL.Visible = chipScroll > 0;
+            chipR.Visible = chipScroll < max;
+            chipL.Location = new Point(0, 0);
+            chipR.Location = new Point(w - chipR.Width, 0);
         }
 
         void FillGrid()
@@ -394,13 +439,13 @@ namespace Tembr
                 if (q.Length > 0 && v.Name.ToLowerInvariant().IndexOf(q) < 0) continue;
                 if (q.Length == 0 && category != "Усі")
                 {
-                    if (category == "Улюблені" ? !app.IsFavorite(v) : v.Cat != category) continue;
+                    if (category == "Улюблені" ? !app.IsFavorite(v) : category == "Pro" ? !v.Pro : v.Cat != category) continue;
                 }
                 var vv = v;
                 int key = app.VoiceKey(v);
                 var t = new AvatarTile
                 {
-                    V = v, Selected = v == app.Selected, Favorite = app.IsFavorite(v), Font = fSmall,
+                    V = v, Selected = v == app.Selected, Favorite = app.IsFavorite(v), Locked = app.Locked(v), Font = fSmall,
                     Badge = key != 0 ? Hotkeys.Text(key) : "",
                     Size = new Size(Px(110), Px(132)), Margin = new Padding(0, 0, Px(8), Px(4))
                 };
@@ -437,6 +482,11 @@ namespace Tembr
             new object[] { "HighCut", "Зріз верхів", 0f, 8000f, 50f, "hz" },
             new object[] { "Bass", "Баси", -12f, 12f, 1f, "db" },
             new object[] { "Treble", "Верхи", -12f, 12f, 1f, "db" },
+            new object[] { "Vibrato", "Вібрато", 0f, 2f, 0.05f, "pct" },
+            new object[] { "Tune", "Автотюн", 0f, 1f, 0.01f, "pct" },
+            new object[] { "Harmony", "Другий голос", -12f, 12f, 1f, "semi" },
+            new object[] { "Crush", "8-біт", 0f, 1f, 0.01f, "pct" },
+            new object[] { "Wah", "Вау", 0f, 1f, 0.01f, "pct" },
         };
 
         static Func<float, string> Fmt(string kind)
@@ -459,7 +509,7 @@ namespace Tembr
             {
                 V = () => app.Working,
                 Title = () => app.Selected.Name,
-                Sub = () => app.Host.E.Muted ? "мікрофон вимкнено" : !S.On ? "ефекти вимкнено" : app.Selected.Builtin ? "від Тембр" : "ваш голос",
+                Sub = () => app.TrialLeft > 0 ? "проба Pro · ще " + app.TrialLeft + " с" : app.Host.E.Muted ? "мікрофон вимкнено" : !S.On ? "ефекти вимкнено" : app.Selected.Builtin ? (app.Selected.Pro ? "Pro · від Тембр" : "від Тембр") : "ваш голос",
                 Glow = () => S.On && !app.Host.E.Muted,
                 Recording = () => app.Host.Recording,
                 ResetClick = () => app.ResetWorking(),
@@ -616,6 +666,7 @@ namespace Tembr
 
         void UpdateLicenseUi()
         {
+            if (grid != null) FillGrid();       // замочки Pro-голосів залежать від ключа
             if (licStatus == null) return;
             var c = License.Current;
             licBox.Text = S.LicenseKey;
@@ -918,10 +969,11 @@ namespace Tembr
             };
             bSave.Click += (o, e) =>
             {
+                if (ProBlocked()) return;
                 if (app.Selected.Builtin) { var n = Prompt("Назва нового голосу", app.Selected.Name + " (мій)"); if (n != null) app.SaveWorkingAsNew(n); }
                 else app.SaveWorking();
             };
-            bNew.Click += (o, e) => { var n = Prompt("Назва нового голосу", app.Selected.Name + " 2"); if (n != null) app.SaveWorkingAsNew(n); };
+            bNew.Click += (o, e) => { if (ProBlocked()) return; var n = Prompt("Назва нового голосу", app.Selected.Name + " 2"); if (n != null) app.SaveWorkingAsNew(n); };
             bRen.Click += (o, e) =>
             {
                 if (app.Selected.Builtin) { Msg("Вбудовані голоси не можна перейменувати. Збережіть копію як новий голос."); return; }
@@ -942,6 +994,12 @@ namespace Tembr
             VoiceSlider(p, "Тембр (форманти)", "Вліво — більший, «дорослий» голос, вправо — менший, дитячий", "Formant", -12, 12, 1, Semi);
             VoiceToggle(p, "Робот", "Монотонний металевий голос", "Robot");
             VoiceToggle(p, "Шепіт", "Голос без тону, як пошепки", "Whisper");
+            Section(p, "Музика");
+            VoiceSlider(p, "Автотюн", "Підтягує голос до нот: 100% — чітко, як у треках", "Tune", 0, 1, 100, Pct);
+            VoiceSlider(p, "Вібрато", "Голос «пливе» вгору-вниз, у сотих півтону", "Vibrato", 0, 2, 100, v => v == 0 ? "вимк." : (v / 100f).ToString("0.00") + " пт");
+            VoiceSlider(p, "Швидкість вібрато", null, "VibRate", 0.5f, 12, 10, v => (v / 10f).ToString("0.0") + " Гц");
+            VoiceSlider(p, "Другий голос", "Ще один голос поруч: −12 — октава нижче, +7 — квінта вище", "Harmony", -12, 12, 1, v => v == 0 ? "вимк." : Semi(v));
+            VoiceSlider(p, "Гучність другого голосу", null, "HarmMix", 0, 1, 100, Pct);
             Section(p, "Ефекти");
             VoiceSlider(p, "Металевий відтінок", "Кільцева модуляція, частота в герцах", "Ring", 0, 1000, 1, v => v == 0 ? "вимк." : v + " Гц");
             VoiceSlider(p, "Перевантаження", "Хрипкий, «розірваний» звук", "Distort", 0, 1, 100, Pct);
@@ -949,6 +1007,8 @@ namespace Tembr
             VoiceSlider(p, "Флэнжер", "Космічне «свистіння»", "Flanger", 0, 1, 100, Pct);
             VoiceSlider(p, "Тремоло", "Голос тремтить", "Tremolo", 0, 1, 100, Pct);
             VoiceSlider(p, "Шум рації", null, "Hiss", 0, 1, 100, Pct);
+            VoiceSlider(p, "8-біт", "Грубий цифровий звук старих ігор", "Crush", 0, 1, 100, Pct);
+            VoiceSlider(p, "Вау-фільтр", "Звук «вау», що реагує на гучність", "Wah", 0, 1, 100, Pct);
             Section(p, "Простір");
             VoiceSlider(p, "Луна", null, "Echo", 0, 1, 100, Pct);
             VoiceSlider(p, "Затримка луни", null, "EchoMs", 50, 1000, 1, v => v + " мс");
@@ -1257,6 +1317,13 @@ namespace Tembr
         }
 
         // ---------- діалоги ----------
+        bool ProBlocked()
+        {
+            if (!app.Locked(app.Selected)) return false;
+            Msg("Це Pro-голос: зберегти його як свій можна лише з Pro-версією.");
+            return true;
+        }
+
         void Msg(string text) { MessageBox.Show(this, text, "Тембр", MessageBoxButtons.OK, MessageBoxIcon.Information); }
 
         string Prompt(string title, string value)
