@@ -153,7 +153,9 @@ namespace Tembr
             voicesPage.Controls.Add(promo);
 
             chipBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoScroll = false };
-            foreach (var c in Voice.Categories)
+            var cats = new List<string>(Voice.Categories);
+            if (License.IsDev) cats.Insert(cats.Count - 1, "Експерименти");    // сирі голоси для розробників і тестерів
+            foreach (var c in cats)
             {
                 var cc = c;
                 var chip = new Chip { Text = c, Font = fSmall, Selected = c == category };
@@ -647,7 +649,22 @@ namespace Tembr
             {
                 try { Clipboard.SetText(Diagnostics()); Msg("Звіт скопійовано. Вставте його в повідомлення розробникам."); } catch { }
             }, true);
+            ButtonRow(p, "Повідомити про баг", "Опишіть, що сталося: діагностика й журнал додадуться самі", "Повідомити", () =>
+            {
+                using (var d = new BugReportDialog(Diagnostics, fRow, k)) d.ShowDialog(this);
+            }, true);
             ButtonRow(p, "Перезапустити звук", null, "Перезапустити", () => { app.RestartAudio(); devInfo.Text = Diagnostics(); });
+            Section(p, "Звук наживо");
+            var chart = new LiveChart { Font = fSmall, Height = Px(190), Margin = new Padding(Px(12), Px(3), Px(12), Px(3)),
+                Latency = () => app.Host.LatencyMs, Underruns = () => app.Host.Underruns };
+            p.Controls.Add(chart);
+            Section(p, "Бета-версії");
+            ToggleRow(p, "Отримувати бета-версії", "Нові збірки приходять вам одразу, ще до того, як їх отримають усі", () => S.Beta, v => { S.Beta = v; S.Save(); app.CheckUpdates(true); });
+            Section(p, "Що дає ваш ключ");
+            InfoText(p, "• Бета-версії раніше за всіх (перемикач вище).\n" +
+                        "• Усі Pro-функції безкоштовно, коли вони з'являться.\n" +
+                        "• Категорія «Експерименти» з сирими голосами: перевіряйте й кажіть, що залишити.\n" +
+                        "• Інструменти: діагностика, графік звуку наживо, журнал подій і звіт про баг одним кліком.");
             ButtonRow(p, "Папка налаштувань і логів", null, "Відкрити", () =>
             {
                 try { Directory.CreateDirectory(Settings.FolderPath); Process.Start("explorer.exe", Settings.FolderPath); } catch { }

@@ -72,6 +72,18 @@ namespace Tembr
 
         public static readonly string[] Categories = { "Усі", "Улюблені", "Люди", "Глибокі", "Високі", "Роботи", "Жахи", "Техніка", "Простір", "Мої" };
 
+        /// <summary>Сирі голоси, які бачать лише розробники й тестери (категорія «Експерименти»).</summary>
+        public static List<Voice> Experimental() => new List<Voice>
+        {
+            B("Експерименти", "lab", "Нейро-диктор", v => { v.Pitch = -1; v.Formant = 2; v.Chorus = 0.25f; v.Reverb = 0.1f; v.Treble = 3; }),
+            B("Експерименти", "lab", "Гном", v => { v.Pitch = 7; v.Formant = -4; v.Bass = 2; }),
+            B("Експерименти", "lab", "Інверсія", v => { v.Pitch = -6; v.Formant = 5; }),
+            B("Експерименти", "lab", "Хор", v => { v.Chorus = 1; v.Flanger = 0.15f; v.Reverb = 0.3f; v.Room = 0.7f; }),
+            B("Експерименти", "lab", "Радіо 1950", v => { v.LowCut = 450; v.HighCut = 3400; v.Hiss = 0.35f; v.Distort = 0.2f; v.Reverb = 0.08f; }),
+            B("Експерименти", "lab", "Луна в горах", v => { v.Echo = 0.55f; v.EchoMs = 380; v.EchoFb = 0.55f; v.Reverb = 0.2f; v.Room = 0.9f; }),
+            B("Експерименти", "lab", "Залізний робот", v => { v.Robot = 1; v.Ring = 30; v.Distort = 0.35f; v.Pitch = -2; v.HighCut = 5000; }),
+        };
+
         public static List<Voice> BuiltIns() => new List<Voice>
         {
             B("Люди", "mic", "Чистий мікрофон", v => { }),

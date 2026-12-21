@@ -21,6 +21,9 @@ namespace Tembr
         public string RecordingPath => rec?.Path;
         public bool Recording => rec != null;
 
+        public int LatencyMs { get { var c = cableS; return c == null ? 0 : c.LevelMs; } }
+        public int Underruns { get { var c = cableS; return c == null ? 0 : c.Underruns; } }
+
         public string OutStats { get { var c = cableS; return c == null ? "—" : c.Stats; } }
 
         public const int Block = 480;    // 10 мс при 48 кГц
@@ -66,11 +69,13 @@ namespace Tembr
                 input.Data = OnData;
                 Running = true;
                 StartedAt = LastData = Environment.TickCount;
+                Log.W("Звук запущено: мікрофон «" + InputName + "», вихід «" + OutputName + "», запас " + q * 10 + " мс");
                 if (!CableFound) Error = "Віртуальний кабель VB-Audio не знайдено. Голос чутно лише в навушниках (якщо ввімкнено прослуховування).";
             }
             catch (Exception ex)
             {
                 Error = "Помилка звуку: " + ex.Message;
+                Log.W(Error);
                 Stop();
             }
         }

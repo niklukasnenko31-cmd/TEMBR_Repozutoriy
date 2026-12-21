@@ -31,6 +31,10 @@ namespace Tembr
             S = Settings.Load();
             License.Load(S.LicenseKey);
             Voices.AddRange(Voice.BuiltIns());
+            if (License.IsDev) Voices.AddRange(Voice.Experimental());
+            Log.W("Запуск Тембр " + Updater.VersionText + (License.Current != null ? ", ключ: " + License.Current.RoleText : ""));
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.W("ЗБІЙ: " + e.ExceptionObject);
+            Application.ThreadException += (s, e) => Log.W("ПОМИЛКА: " + e.Exception);
             Voices.AddRange(Settings.LoadVoices());
             Sounds = Settings.LoadSounds();
             foreach (var v in Voices) if (!v.Builtin) v.Cat = "Мої";
@@ -99,6 +103,7 @@ namespace Tembr
             bool dead = !Host.Running || unchecked(now - Host.LastData) > 1500;
             if (!dead || unchecked(now - Host.StartedAt) < 3000) return;
             Host.Restarts++;
+            Log.W("Сторож: мікрофон мовчить, перезапускаю звук (спроба " + Host.Restarts + ")");
             Host.Start(S);
             if (!Host.Running) Host.StartedAt = Environment.TickCount;   // наступна спроба — через 3 с
             RaiseState();
@@ -438,16 +443,18 @@ namespace Tembr
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 Updater.Info info = null; string err = null;
-                try { info = Updater.Check(); } catch (Exception ex) { err = ex.Message; }
+                try { info = Updater.Check(License.IsDev && S.Beta); } catch (Exception ex) { err = ex.Message; }
                 try
                 {
                     invoker.BeginInvoke(new Action(() =>
                     {
                         checking = false;
+                        if (err != null) Log.W("Перевірка оновлень: " + err);
                         if (err != null) { if (manual) UpdateState = "Не вдалося перевірити: немає зв'язку з GitHub."; }
                         else if (info != null && info.Build > Updater.Build)
                         {
                             pending = info;
+                            Log.W("Знайдено оновлення " + info.Version);
                             UpdateState = "Доступна нова версія " + info.Version + ".";
                             if (S.AutoInstall && !manual) { RaiseUpdate(); InstallUpdate(); return; }
                             if (!manual) tray.ShowBalloonTip(6000, "Доступне оновлення", "Тембр " + info.Version + ". Відкрийте програму, щоб оновити.", ToolTipIcon.Info);
@@ -489,6 +496,7 @@ namespace Tembr
                         }
                         UpdateBusy = false;
                         UpdateState = "Не вдалося оновити: " + err;
+                        Log.W(UpdateState);
                         RaiseUpdate();
                     }));
                 }

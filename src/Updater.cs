@@ -22,8 +22,9 @@ namespace Tembr
         public class Info
         {
             public int Build;
+            public bool Beta;
             public string Tag, Url, Sha, Notes;
-            public string Version => "0.1." + Build;
+            public string Version => "0.1." + Build + (Beta ? " бета" : "");
         }
 
         public static string Repo
@@ -49,25 +50,49 @@ namespace Tembr
             try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
         }
 
-        /// <summary>Блокує потік: викликати не з вікна, а у фоні.</summary>
-        public static Info Check()
+        static string Get(string url)
         {
-            if (!Available) return null;
-            Tls();
-            string json;
             using (var wc = new WebClient())
             {
                 wc.Encoding = Encoding.UTF8;
                 wc.Headers[HttpRequestHeader.UserAgent] = "Tembr-Updater";
                 wc.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
-                json = wc.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest");
+                return wc.DownloadString(url);
             }
-            var d = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+        }
+
+        /// <summary>
+        /// Блокує потік: викликати не з вікна, а у фоні.
+        /// beta = true — шукає найновішу збірку серед усіх, разом із бета-версіями (для розробників і тестерів).
+        /// </summary>
+        public static Info Check(bool beta = false)
+        {
+            if (!Available) return null;
+            Tls();
+            var js = new JavaScriptSerializer();
+            if (!beta)
+                return Parse(js.DeserializeObject(Get("https://api.github.com/repos/" + Repo + "/releases/latest")) as Dictionary<string, object>);
+            Info best = null;
+            var list = js.DeserializeObject(Get("https://api.github.com/repos/" + Repo + "/releases?per_page=20")) as object[];
+            if (list != null)
+                foreach (var o in list)
+                {
+                    var d = o as Dictionary<string, object>;
+                    if (d == null || (d.ContainsKey("draft") && d["draft"] is bool dr && dr)) continue;
+                    var i = Parse(d);
+                    if (i != null && (best == null || i.Build > best.Build)) best = i;
+                }
+            return best;
+        }
+
+        static Info Parse(Dictionary<string, object> d)
+        {
             if (d == null) return null;
             var info = new Info
             {
                 Tag = d.ContainsKey("tag_name") ? d["tag_name"] as string : "",
-                Notes = d.ContainsKey("body") ? d["body"] as string : ""
+                Notes = d.ContainsKey("body") ? d["body"] as string : "",
+                Beta = d.ContainsKey("prerelease") && d["prerelease"] is bool pr && pr
             };
             info.Build = ParseBuild(info.Tag);
             var assets = d.ContainsKey("assets") ? d["assets"] as object[] : null;

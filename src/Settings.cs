@@ -42,6 +42,7 @@ namespace Tembr
         public bool HkVoiceNumbers = true;        // Ctrl + Alt + 1…9 — голоси за номером
         // Інше
         public int SoundVolume = 80;
+        public bool Beta = true;              // розробники й тестери отримують бета-версії
         public bool AutoUpdate = true, AutoInstall = true, ShowOnStart = true, FirstRun = true;
 
         public event Action Changed;

@@ -19,6 +19,7 @@ namespace Tembr
             { "Техніка", new[] { Color.FromArgb(245, 158, 11), Color.FromArgb(120, 53, 15) } },
             { "Простір", new[] { Color.FromArgb(14, 165, 233), Color.FromArgb(30, 58, 138) } },
             { "Мої", new[] { Color.FromArgb(139, 92, 246), Color.FromArgb(236, 72, 153) } },
+            { "Експерименти", new[] { Color.FromArgb(132, 204, 22), Color.FromArgb(21, 94, 63) } },
         };
 
         public static void Draw(Graphics g, Voice v, RectangleF r, bool glow)
@@ -206,6 +207,11 @@ namespace Tembr
                     case "hall":
                         g.DrawLine(p, P(.1f, .2f), P(.9f, .2f)); g.DrawLine(p, P(.1f, .85f), P(.9f, .85f));
                         for (int i = 0; i < 4; i++) g.DrawLine(p, P(.2f + i * .2f, .28f), P(.2f + i * .2f, .78f));
+                        break;
+                    case "lab":      // колба
+                        g.DrawLine(p, P(.4f, .12f), P(.6f, .12f));
+                        g.DrawLines(p, new[] { P(.44f, .12f), P(.44f, .42f), P(.2f, .84f), P(.8f, .84f), P(.56f, .42f), P(.56f, .12f) });
+                        g.DrawLine(p, P(.31f, .64f), P(.69f, .64f));
                         break;
                     case "wall":
                         for (int row = 0; row < 3; row++)

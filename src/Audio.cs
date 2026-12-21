@@ -268,6 +268,8 @@ namespace Tembr
             th.Start();
         }
 
+        public int LevelMs { get { int c; lock (gate) c = count; return (c + o.Pending() * block) * 1000 / 48000; } }
+
         public string Stats
         {
             get { lock (gate) return "черга " + target * 10 + " мс, у запасі " + count * 1000 / 48000 + " мс, провалів " + Underruns + ", скидань " + Resets; }
