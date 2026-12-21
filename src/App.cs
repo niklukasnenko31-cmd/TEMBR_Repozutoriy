@@ -476,6 +476,9 @@ namespace Tembr
 
         public void Exit() { ExitThread(); }
 
+        /// <summary>Вийти після того, як вікно закриється.</summary>
+        public void ExitLater() { try { invoker.BeginInvoke(new Action(Exit)); } catch { Exit(); } }
+
         protected override void ExitThreadCore()
         {
             timer.Stop();

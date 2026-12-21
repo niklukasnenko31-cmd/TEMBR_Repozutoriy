@@ -57,60 +57,42 @@ namespace Tembr
 
         protected override void OnLoad(EventArgs e)
         {
-            Opacity = 0;
             base.OnLoad(e);
             RunLayouts();
             LayoutVoices();
         }
 
-        // ---------- анімації вікна ----------
-        bool isMax, closing;
-        Rectangle normalBounds;
-        FormWindowState lastState = FormWindowState.Normal;
+        // ---------- класичне вікно Windows ----------
+        // Вікно має справжній заголовок Windows (його просто не видно), тому відкриття, згортання,
+        // розгортання й закриття анімує сама система, як у звичайних програм, а ще працює прилипання до країв.
+        bool closing;
 
-        void FadeIn()
+        protected override void WndProc(ref Message m)
         {
-            var target = Location;
-            int dy = isMax ? 0 : Px(14);
-            Anim.Run(240, k =>
+            const int WM_NCCALCSIZE = 0x83;
+            if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
-                Opacity = k;
-                if (dy != 0) Location = new Point(target.X, target.Y + (int)(dy * (1 - k)));
-            }, () => { Opacity = 1; if (dy != 0) Location = target; });
-        }
-
-        /// <summary>Плавно згасає й закриває програму повністю.</summary>
-        void FadeOutAndExit()
-        {
-            if (closing) return;
-            closing = true;
-            Anim.Run(180, k => Opacity = 1 - k, () => app.Exit());
-        }
-
-        void AnimatedMinimize()
-        {
-            var start = Location;
-            Anim.Run(160, k =>
-            {
-                Opacity = 1 - k;
-                if (!isMax) Location = new Point(start.X, start.Y + (int)(Px(18) * k));
-            }, () =>
-            {
-                WindowState = FormWindowState.Minimized;
-                if (!isMax) Location = start;
-            });
+                if (WindowState == FormWindowState.Maximized)
+                {
+                    // розгорнуте вікно займає рівно робочий стіл, не залазячи за краї й на панель завдань
+                    var wa = Screen.FromHandle(Handle).WorkingArea;
+                    var r = new Native.RECT { Left = wa.Left, Top = wa.Top, Right = wa.Right, Bottom = wa.Bottom };
+                    System.Runtime.InteropServices.Marshal.StructureToPtr(r, m.LParam, false);
+                }
+                m.Result = IntPtr.Zero;                    // уся площа вікна — наша, без системної рамки
+                return;
+            }
+            base.WndProc(ref m);
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            // повернення з панелі завдань — плавна поява
-            if (lastState == FormWindowState.Minimized && WindowState != FormWindowState.Minimized)
+            if (bMax != null)
             {
-                Opacity = 0;
-                BeginInvoke(new Action(FadeIn));
+                bMax.Icon = WindowState == FormWindowState.Maximized ? Ico.Restore : Ico.Maximize;
+                bMax.Invalidate();
             }
-            lastState = WindowState;
         }
 
         public MainForm(App a)
@@ -258,9 +240,9 @@ namespace Tembr
             tips.SetToolTip(bMin, "Згорнути");
             tips.SetToolTip(bMax, "На весь екран / звичайне вікно");
             tips.SetToolTip(bClose, "Закрити програму: голос стане звичайним");
-            bClose.Click += (o, e) => FadeOutAndExit();
+            bClose.Click += (o, e) => Close();
             bMax.Click += (o, e) => ToggleMax();
-            bMin.Click += (o, e) => AnimatedMinimize();
+            bMin.Click += (o, e) => WindowState = FormWindowState.Minimized;
             header.Controls.AddRange(new Control[] { appIcon, title, searchBox, bMin, bMax, bClose });
             OnSize(header, () =>
             {
@@ -273,7 +255,6 @@ namespace Tembr
                 {
                     if (e.Button != MouseButtons.Left) return;
                     if (e.Clicks >= 2) { ToggleMax(); return; }
-                    if (isMax) return;
                     Native.ReleaseCapture();
                     Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
                 };
@@ -329,19 +310,9 @@ namespace Tembr
             OnSize(rail, () => about.Location = new Point(0, rail.Height - Px(70)));
         }
 
-        /// <summary>Плавно розгортає вікно на весь робочий стіл (без панелі завдань) і назад.</summary>
         void ToggleMax()
         {
-            Rectangle from = Bounds, to;
-            if (!isMax) { normalBounds = Bounds; to = Screen.FromHandle(Handle).WorkingArea; }
-            else to = normalBounds;
-            isMax = !isMax;
-            bMax.Icon = isMax ? Ico.Restore : Ico.Maximize;
-            bMax.Invalidate();
-            Anim.Run(200, k => Bounds = new Rectangle(
-                from.X + (int)((to.X - from.X) * k), from.Y + (int)((to.Y - from.Y) * k),
-                from.Width + (int)((to.Width - from.Width) * k), from.Height + (int)((to.Height - from.Height) * k)),
-                () => { Bounds = to; RunLayouts(); });
+            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
         }
 
         protected override CreateParams CreateParams
@@ -349,8 +320,8 @@ namespace Tembr
             get
             {
                 var cp = base.CreateParams;
-                cp.ClassStyle |= 0x20000;                 // тінь
-                cp.Style |= 0x20000 | 0x80000;            // кнопка згортання й системне меню: клік по значку на панелі завдань згортає й розгортає
+                // WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX: системні анімації, тінь і клік по значку на панелі завдань
+                cp.Style |= 0x00C00000 | 0x00080000 | 0x00020000 | 0x00010000;
                 return cp;
             }
         }
@@ -365,30 +336,23 @@ namespace Tembr
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // хрестик чи Alt+F4 закривають програму повністю: голос стає звичайним
-            if (e.CloseReason == CloseReason.UserClosing && !closing) { e.Cancel = true; BeginInvoke(new Action(FadeOutAndExit)); return; }
+            if (e.CloseReason == CloseReason.UserClosing && !closing)
+            {
+                // хрестик чи Alt+F4: вікно закривається як звичайне, а за ним уся програма
+                closing = true;
+                app.ExitLater();
+            }
             uiTimer.Stop();
             app.VoiceChanged -= OnVoiceChanged; app.StateChanged -= OnState; app.UpdateChanged -= UpdateInfo;
             base.OnFormClosing(e);
         }
 
-        Timer pageAnim;
-
         void ShowPage(string name)
         {
-            bool changed = name != currentPage;
             foreach (var p in pages.Values) p.Visible = false;
             var pg = pages[name];
             pg.Visible = true; pg.BringToFront();
-            if (pageAnim != null) { pageAnim.Stop(); pageAnim = null; foreach (var p in pages.Values) p.Dock = DockStyle.Fill; }
-            if (changed && Visible && IsHandleCreated && Opacity > 0.99)
-            {
-                // нова вкладка плавно виїжджає збоку
-                int off = Px(28);
-                pg.Dock = DockStyle.None;
-                pg.SetBounds(off, 0, host.ClientSize.Width, host.ClientSize.Height);
-                var page = pg;
-                pageAnim = Anim.Run(200, k => page.Left = (int)(off * (1 - k)), () => { page.Dock = DockStyle.Fill; });
-            }
+
             currentPage = name;
             right.Visible = name == "Голоси";
             if (pg is FlowLayoutPanel f) FitRows(f);
@@ -716,8 +680,6 @@ namespace Tembr
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            normalBounds = Bounds;
-            FadeIn();
             // перший запуск без віртуального мікрофона: одразу пропонуємо встановити
             if (!app.Host.CableFound && !S.CableAsked)
                 BeginInvoke(new Action(InstallCable));
