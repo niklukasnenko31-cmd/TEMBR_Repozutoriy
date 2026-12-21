@@ -1,0 +1,545 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace Tembr
+{
+    /// <summary>Налаштування одного голосу. Усі параметри — числа, щоб легко зберігати.</summary>
+    class Voice
+    {
+        public string Name = "Новий голос";
+        public bool Builtin;
+        public string Cat = "Мої";        // категорія для фільтра
+        public string Art = "";           // малюнок аватарки
+        public float Pitch;        // висота, півтонів −12…+12
+        public float Formant;      // тембр, півтонів −12…+12
+        public float Robot;        // 0/1 роботизація
+        public float Whisper;      // 0/1 шепіт
+        public float Ring;         // кільцева модуляція, Гц (0 — вимк.)
+        public float Distort;      // 0…1
+        public float Chorus;       // 0…1
+        public float Flanger;      // 0…1
+        public float Tremolo;      // 0…1
+        public float Echo;         // 0…1
+        public float EchoMs = 280;
+        public float EchoFb = 0.35f;
+        public float Reverb;       // 0…1
+        public float Room = 0.6f;  // розмір приміщення 0…1
+        public float LowCut;       // Гц (0 — вимк.)
+        public float HighCut;      // Гц (0 — вимк.)
+        public float Bass;         // дБ −12…+12
+        public float Treble;       // дБ −12…+12
+        public float Hiss;         // шум рації 0…1
+
+        static readonly string[] Keys =
+            { "Pitch", "Formant", "Robot", "Whisper", "Ring", "Distort", "Chorus", "Flanger", "Tremolo", "Echo", "EchoMs",
+              "EchoFb", "Reverb", "Room", "LowCut", "HighCut", "Bass", "Treble", "Hiss" };
+
+        public Voice Clone() { var v = (Voice)MemberwiseClone(); v.Builtin = false; return v; }
+
+        public float Get(string k) => (float)typeof(Voice).GetField(k).GetValue(this);
+        public void Set(string k, float v) => typeof(Voice).GetField(k).SetValue(this, v);
+
+        public string Serialize()
+        {
+            var parts = new List<string> { Name.Replace("|", "/").Replace("=", "-") };
+            foreach (var k in Keys) parts.Add(k + "=" + Get(k).ToString(CultureInfo.InvariantCulture));
+            return string.Join("|", parts);
+        }
+
+        public static Voice Parse(string line)
+        {
+            var parts = line.Split('|');
+            var v = new Voice { Name = parts[0] };
+            for (int i = 1; i < parts.Length; i++)
+            {
+                int e = parts[i].IndexOf('=');
+                if (e < 0) continue;
+                float f;
+                string k = parts[i].Substring(0, e);
+                if (Array.IndexOf(Keys, k) >= 0 && float.TryParse(parts[i].Substring(e + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out f))
+                    v.Set(k, f);
+            }
+            return v;
+        }
+
+        static Voice B(string cat, string art, string name, Action<Voice> set)
+        {
+            var v = new Voice { Name = name, Builtin = true, Cat = cat, Art = art };
+            set(v);
+            return v;
+        }
+
+        public static readonly string[] Categories = { "Усі", "Улюблені", "Люди", "Глибокі", "Високі", "Роботи", "Жахи", "Техніка", "Простір", "Мої" };
+
+        public static List<Voice> BuiltIns() => new List<Voice>
+        {
+            B("Люди", "mic", "Чистий мікрофон", v => { }),
+            B("Глибокі", "deep", "Глибокий", v => { v.Pitch = -4; v.Formant = -3; v.Bass = 3; }),
+            B("Люди", "announcer", "Диктор", v => { v.Pitch = -2; v.Formant = -1; v.Bass = 4; v.Treble = 2; v.Reverb = 0.12f; v.Room = 0.4f; }),
+            B("Люди", "old", "Дідусь", v => { v.Pitch = -2; v.Formant = -1; v.Tremolo = 0.18f; v.HighCut = 5000; }),
+            B("Високі", "up", "Вищий", v => { v.Pitch = 4; v.Formant = 3; }),
+            B("Глибокі", "down", "Нижчий", v => { v.Pitch = -5; v.Formant = -4; }),
+            B("Високі", "baby", "Дитячий", v => { v.Pitch = 6; v.Formant = 5; v.Treble = 2; }),
+            B("Високі", "chipmunk", "Бурундук", v => { v.Pitch = 11; v.Formant = 8; }),
+            B("Високі", "elf", "Ельф", v => { v.Pitch = 5; v.Formant = 6; v.Chorus = 0.35f; v.Reverb = 0.15f; }),
+            B("Глибокі", "giant", "Велетень", v => { v.Pitch = -8; v.Formant = -6; v.Reverb = 0.25f; v.Room = 0.8f; v.Bass = 4; }),
+            B("Глибокі", "troll", "Троль", v => { v.Pitch = -6; v.Formant = -3; v.Distort = 0.2f; v.Bass = 3; }),
+            B("Роботи", "robot", "Робот", v => { v.Robot = 1; v.Ring = 60; v.Flanger = 0.3f; v.Distort = 0.15f; }),
+            B("Роботи", "cyborg", "Кіборг", v => { v.Robot = 1; v.Pitch = -3; v.Formant = -2; v.Flanger = 0.4f; v.Reverb = 0.15f; }),
+            B("Роботи", "android", "Андроїд", v => { v.Pitch = 2; v.Ring = 180; v.Chorus = 0.3f; v.HighCut = 6000; }),
+            B("Роботи", "alien", "Інопланетянин", v => { v.Pitch = 3; v.Ring = 420; v.Flanger = 0.6f; v.Echo = 0.2f; v.EchoMs = 120; }),
+            B("Жахи", "demon", "Демон", v => { v.Pitch = -9; v.Formant = -4; v.Distort = 0.4f; v.Reverb = 0.35f; v.Room = 0.9f; v.Bass = 5; }),
+            B("Жахи", "monster", "Монстр", v => { v.Pitch = -11; v.Formant = -8; v.Distort = 0.55f; v.Bass = 6; }),
+            B("Жахи", "ghost", "Привид", v => { v.Whisper = 1; v.Pitch = 2; v.Reverb = 0.5f; v.Room = 0.9f; v.Echo = 0.3f; v.EchoMs = 350; }),
+            B("Жахи", "zombie", "Зомбі", v => { v.Pitch = -4; v.Formant = -2; v.Distort = 0.3f; v.Tremolo = 0.25f; v.HighCut = 3500; }),
+            B("Жахи", "whisper", "Шепіт", v => { v.Whisper = 1; v.LowCut = 300; v.Treble = 3; }),
+            B("Техніка", "radio", "Рація", v => { v.LowCut = 500; v.HighCut = 2800; v.Distort = 0.45f; v.Hiss = 0.25f; }),
+            B("Техніка", "phone", "Телефон", v => { v.LowCut = 400; v.HighCut = 3200; v.Distort = 0.15f; }),
+            B("Техніка", "megaphone", "Мегафон", v => { v.LowCut = 650; v.HighCut = 3800; v.Distort = 0.6f; v.Reverb = 0.1f; }),
+            B("Техніка", "astronaut", "Космонавт", v => { v.LowCut = 350; v.HighCut = 3500; v.Distort = 0.25f; v.Hiss = 0.12f; v.Reverb = 0.2f; }),
+            B("Техніка", "pilot", "Пілот", v => { v.LowCut = 300; v.HighCut = 3000; v.Distort = 0.3f; v.Hiss = 0.35f; }),
+            B("Простір", "cave", "Печера", v => { v.Reverb = 0.55f; v.Room = 0.95f; v.Echo = 0.25f; v.EchoMs = 420; v.EchoFb = 0.4f; }),
+            B("Простір", "water", "Під водою", v => { v.HighCut = 600; v.Chorus = 0.8f; v.Tremolo = 0.3f; v.Pitch = -1; }),
+            B("Простір", "stadium", "Стадіон", v => { v.Reverb = 0.4f; v.Room = 1f; v.Echo = 0.3f; v.EchoMs = 500; v.EchoFb = 0.3f; v.LowCut = 150; }),
+            B("Простір", "hall", "Концертна зала", v => { v.Reverb = 0.35f; v.Room = 0.85f; v.Bass = 2; }),
+            B("Простір", "wall", "За стіною", v => { v.HighCut = 900; v.Bass = 3; v.Reverb = 0.1f; }),
+        };
+    }
+
+    /// <summary>Біквадратний фільтр (формули RBJ).</summary>
+    class Biquad
+    {
+        float b0 = 1, b1, b2, a1, a2, z1, z2;
+        public bool On;
+
+        public void Set(string type, float f, float sr, float q = 0.707f, float gainDb = 0)
+        {
+            On = f > 0;
+            if (!On) return;
+            f = Math.Min(f, sr * 0.45f);
+            double w = 2 * Math.PI * f / sr, cs = Math.Cos(w), sn = Math.Sin(w), al = sn / (2 * q), A = Math.Pow(10, gainDb / 40);
+            double B0, B1, B2, A0, A1, A2;
+            switch (type)
+            {
+                case "lp": B0 = (1 - cs) / 2; B1 = 1 - cs; B2 = (1 - cs) / 2; A0 = 1 + al; A1 = -2 * cs; A2 = 1 - al; break;
+                case "hp": B0 = (1 + cs) / 2; B1 = -(1 + cs); B2 = (1 + cs) / 2; A0 = 1 + al; A1 = -2 * cs; A2 = 1 - al; break;
+                case "ls":
+                {
+                    double sq = 2 * Math.Sqrt(A) * al;
+                    B0 = A * ((A + 1) - (A - 1) * cs + sq); B1 = 2 * A * ((A - 1) - (A + 1) * cs); B2 = A * ((A + 1) - (A - 1) * cs - sq);
+                    A0 = (A + 1) + (A - 1) * cs + sq; A1 = -2 * ((A - 1) + (A + 1) * cs); A2 = (A + 1) + (A - 1) * cs - sq;
+                    break;
+                }
+                default: // "hs"
+                {
+                    double sq = 2 * Math.Sqrt(A) * al;
+                    B0 = A * ((A + 1) + (A - 1) * cs + sq); B1 = -2 * A * ((A - 1) + (A + 1) * cs); B2 = A * ((A + 1) + (A - 1) * cs - sq);
+                    A0 = (A + 1) - (A - 1) * cs + sq; A1 = 2 * ((A - 1) - (A + 1) * cs); A2 = (A + 1) - (A - 1) * cs - sq;
+                    break;
+                }
+            }
+            b0 = (float)(B0 / A0); b1 = (float)(B1 / A0); b2 = (float)(B2 / A0); a1 = (float)(A1 / A0); a2 = (float)(A2 / A0);
+        }
+
+        public float Run(float x)
+        {
+            if (!On) return x;
+            float y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            return y;
+        }
+    }
+
+    /// <summary>
+    /// Спектральна обробка (фазовий вокодер): висота голосу з окремим керуванням тембром (формантами),
+    /// роботизація, шепіт і шумоподавлення.
+    /// </summary>
+    class Spectral
+    {
+        readonly int N, half, hop, osamp = 4, latency;
+        readonly float sr, freqPerBin, expct;
+        readonly float[] inF, outF, re, im, acc, lastPh, sumPh, aMag, aFreq, sMag, sFreq, win, env, noise, cosT, sinT;
+        readonly int[] rev;
+        int rover;
+        readonly Random rnd = new Random();
+        public float Pitch = 1, Formant = 1, Denoise;
+        public bool Robot, Whisper;
+
+        public Spectral(int n, float sampleRate)
+        {
+            N = n; half = n / 2; hop = n / osamp; sr = sampleRate;
+            latency = N - hop; rover = latency;
+            freqPerBin = sr / N; expct = (float)(2 * Math.PI * hop / N);
+            inF = new float[N]; outF = new float[N]; re = new float[N]; im = new float[N]; acc = new float[2 * N];
+            lastPh = new float[half + 1]; sumPh = new float[half + 1]; aMag = new float[half + 1]; aFreq = new float[half + 1];
+            sMag = new float[half + 1]; sFreq = new float[half + 1]; env = new float[half + 1]; noise = new float[half + 1];
+            win = new float[N];
+            for (int k = 0; k < N; k++) win[k] = (float)(0.5 - 0.5 * Math.Cos(2 * Math.PI * k / N));
+            for (int k = 0; k <= half; k++) noise[k] = 1e-3f;
+            cosT = new float[half]; sinT = new float[half];
+            for (int k = 0; k < half; k++) { cosT[k] = (float)Math.Cos(2 * Math.PI * k / N); sinT[k] = (float)Math.Sin(2 * Math.PI * k / N); }
+            rev = new int[N];
+            int bits = (int)Math.Round(Math.Log(N, 2));
+            for (int i = 0; i < N; i++)
+            {
+                int r = 0;
+                for (int b = 0; b < bits; b++) if ((i & (1 << b)) != 0) r |= 1 << (bits - 1 - b);
+                rev[i] = r;
+            }
+        }
+
+        public void Process(float[] x, int n)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                inF[rover] = x[i];
+                x[i] = outF[rover - latency];
+                rover++;
+                if (rover >= N) { rover = latency; Frame(); }
+            }
+        }
+
+        void Fft(bool inverse)
+        {
+            for (int i = 0; i < N; i++)
+            {
+                int j = rev[i];
+                if (j > i) { float t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+            }
+            for (int size = 2; size <= N; size <<= 1)
+            {
+                int hs = size >> 1, step = N / size;
+                for (int st = 0; st < N; st += size)
+                    for (int k = 0; k < hs; k++)
+                    {
+                        float wr = cosT[k * step], wi = inverse ? sinT[k * step] : -sinT[k * step];
+                        int a = st + k, b = a + hs;
+                        float tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+                        re[b] = re[a] - tr; im[b] = im[a] - ti;
+                        re[a] += tr; im[a] += ti;
+                    }
+            }
+        }
+
+        void Frame()
+        {
+            for (int k = 0; k < N; k++) { re[k] = inF[k] * win[k]; im[k] = 0; }
+            Fft(false);
+
+            // аналіз: амплітуда й справжня частота кожної смуги
+            for (int k = 0; k <= half; k++)
+            {
+                float mag = 2 * (float)Math.Sqrt(re[k] * re[k] + im[k] * im[k]);
+                float ph = (float)Math.Atan2(im[k], re[k]);
+                float d = ph - lastPh[k];
+                lastPh[k] = ph;
+                d -= k * expct;
+                int qpd = (int)(d / Math.PI);
+                if (qpd >= 0) qpd += qpd & 1; else qpd -= qpd & 1;
+                d -= (float)(Math.PI * qpd);
+                d = osamp * d / (float)(2 * Math.PI);
+                aFreq[k] = k * freqPerBin + d * freqPerBin;
+
+                if (Denoise > 0)
+                {
+                    // мінімальна статистика: шум повільно росте, швидко падає
+                    if (mag < noise[k]) noise[k] = noise[k] * 0.8f + mag * 0.2f;
+                    else noise[k] *= 1.0025f;
+                    float sub = noise[k] * (1.2f + 2.3f * Denoise);
+                    mag = mag > sub ? mag - sub : mag * 0.05f;
+                }
+                aMag[k] = mag;
+            }
+
+            bool shift = Math.Abs(Pitch - 1) > 0.001f || Math.Abs(Formant - 1) > 0.001f;
+            if (shift)
+            {
+                // обвідна спектра (форманти): згладжування амплітуд
+                int w = Math.Max(2, N / 160);
+                float run = 0; int cnt = 0;
+                for (int k = 0; k <= Math.Min(half, w); k++) { run += aMag[k]; cnt++; }
+                for (int k = 0; k <= half; k++)
+                {
+                    env[k] = Math.Max(1e-7f, run / cnt);
+                    int add = k + w + 1, rem = k - w;
+                    if (add <= half) { run += aMag[add]; cnt++; }
+                    if (rem >= 0) { run -= aMag[rem]; cnt--; }
+                }
+                Array.Clear(sMag, 0, sMag.Length);
+                Array.Clear(sFreq, 0, sFreq.Length);
+                for (int k = 0; k <= half; k++)
+                {
+                    int idx = (int)(k * Pitch + 0.5f);
+                    if (idx > half) break;
+                    float exc = aMag[k] / env[k];           // «збудження» без формант
+                    if (exc > sMag[idx]) { sMag[idx] = exc; sFreq[idx] = aFreq[k] * Pitch; }
+                }
+                // накладаємо обвідну, розтягнуту на коефіцієнт тембру
+                for (int k = 0; k <= half; k++)
+                {
+                    float src = k / Formant;
+                    int a = (int)src;
+                    float e;
+                    if (a >= half) e = env[half];
+                    else { float t = src - a; e = env[a] + (env[a + 1] - env[a]) * t; }
+                    sMag[k] *= e;
+                }
+            }
+            else
+            {
+                Array.Copy(aMag, sMag, half + 1);
+                Array.Copy(aFreq, sFreq, half + 1);
+            }
+
+            // синтез
+            for (int k = 0; k <= half; k++)
+            {
+                float mag = sMag[k], ph;
+                if (Robot) ph = 0;                                             // однакова фаза щокадру: монотонний робот
+                else if (Whisper) ph = (float)(rnd.NextDouble() * 2 * Math.PI); // випадкова фаза: шепіт
+                else
+                {
+                    float d = sFreq[k] - k * freqPerBin;
+                    d /= freqPerBin;
+                    d = (float)(2 * Math.PI * d / osamp);
+                    d += k * expct;
+                    sumPh[k] += d;
+                    if (sumPh[k] > 1000f || sumPh[k] < -1000f) sumPh[k] = (float)Math.IEEERemainder(sumPh[k], 2 * Math.PI);
+                    ph = sumPh[k];
+                }
+                re[k] = mag * (float)Math.Cos(ph);
+                im[k] = mag * (float)Math.Sin(ph);
+            }
+            for (int k = half + 1; k < N; k++) { re[k] = 0; im[k] = 0; }
+            Fft(true);
+
+            float scale = 2f / (half * osamp) / 1.5f;   // вікно Ганна двічі з перекриттям 75 % дає підсилення 1,5
+            for (int k = 0; k < N; k++) acc[k] += win[k] * re[k] * scale;
+            for (int k = 0; k < hop; k++) outF[k] = acc[k];
+            Array.Copy(acc, hop, acc, 0, N);
+            Array.Clear(acc, N, hop);
+            Array.Copy(inF, hop, inF, 0, latency);
+        }
+    }
+
+    /// <summary>Лінія затримки для луни, хорусу, флэнжера.</summary>
+    class Delay
+    {
+        readonly float[] buf;
+        int pos;
+        public Delay(int len) { buf = new float[len]; }
+        public void Push(float x) { buf[pos] = x; pos = (pos + 1) % buf.Length; }
+        public float Tap(float samples)
+        {
+            float p = pos - 1 - samples;
+            while (p < 0) p += buf.Length;
+            int a = (int)p; float t = p - a;
+            float x0 = buf[a % buf.Length], x1 = buf[(a + 1) % buf.Length];
+            return x0 + (x1 - x0) * t;
+        }
+    }
+
+    /// <summary>Реверберація на зразок Freeverb (моно).</summary>
+    class Reverb
+    {
+        readonly float[][] comb; readonly int[] ci; readonly float[] store;
+        readonly float[][] ap; readonly int[] ai;
+        public float Room = 0.6f, Damp = 0.3f;
+
+        public Reverb(float sr)
+        {
+            int[] cl = { 1557, 1617, 1491, 1422, 1277, 1356 }, al = { 556, 441 };
+            float k = sr / 44100f;
+            comb = new float[cl.Length][]; ci = new int[cl.Length]; store = new float[cl.Length];
+            for (int i = 0; i < cl.Length; i++) comb[i] = new float[(int)(cl[i] * k)];
+            ap = new float[al.Length][]; ai = new int[al.Length];
+            for (int i = 0; i < al.Length; i++) ap[i] = new float[(int)(al[i] * k)];
+        }
+
+        public float Run(float x)
+        {
+            float fb = 0.7f + Room * 0.28f, outp = 0, inp = x * 0.015f;
+            for (int i = 0; i < comb.Length; i++)
+            {
+                var b = comb[i];
+                float y = b[ci[i]];
+                store[i] = y * (1 - Damp) + store[i] * Damp;
+                b[ci[i]] = inp + store[i] * fb;
+                ci[i] = (ci[i] + 1) % b.Length;
+                outp += y;
+            }
+            for (int i = 0; i < ap.Length; i++)
+            {
+                var b = ap[i];
+                float bo = b[ai[i]];
+                b[ai[i]] = outp + bo * 0.5f;
+                ai[i] = (ai[i] + 1) % b.Length;
+                outp = bo - outp;
+            }
+            return outp;
+        }
+    }
+
+    /// <summary>Звук із саундборду, що зараз грає.</summary>
+    class Playing { public float[] Data; public int Pos; public float Vol; }
+
+    /// <summary>Увесь ланцюжок обробки голосу.</summary>
+    class Engine
+    {
+        public const int SR = 48000;
+        readonly object gate = new object();
+        Spectral spec;
+        int specSize;
+        readonly Biquad hp = new Biquad(), lp = new Biquad(), ls = new Biquad(), hs = new Biquad(), hp2 = new Biquad(), dc = new Biquad();
+        readonly Delay chorus = new Delay(SR / 10), echo = new Delay(SR * 2);
+        readonly Reverb reverb = new Reverb(SR);
+        readonly Random rnd = new Random();
+        readonly List<Playing> playing = new List<Playing>();
+        double t;
+        float gateGain, limGain = 1, flPrev;
+        int version = -1;
+        float[] work = new float[0];
+
+        public Voice V = new Voice();
+        public int Version;               // збільшується, коли змінюються параметри
+        public bool Enabled = true;       // ефекти голосу
+        public bool Muted;                // вимкнений мікрофон
+        public float InGain = 1, OutGain = 1;
+        public float GateDb = -60;        // поріг шумового гейту, дБ (−60 — вимк.)
+        public float Denoise;             // 0…1
+        public bool Limiter = true;
+        public bool LowLatency;
+        public volatile float InLevel, OutLevel;
+
+        void Configure()
+        {
+            int want = LowLatency ? 512 : 1024;
+            if (spec == null || specSize != want) { spec = new Spectral(want, SR); specSize = want; }
+            spec.Pitch = (float)Math.Pow(2, V.Pitch / 12.0);
+            spec.Formant = (float)Math.Pow(2, V.Formant / 12.0);
+            spec.Robot = V.Robot > 0.5f;
+            spec.Whisper = V.Whisper > 0.5f;
+            hp.Set("hp", V.LowCut, SR);
+            lp.Set("lp", V.HighCut, SR);
+            ls.Set("ls", Math.Abs(V.Bass) > 0.1f ? 180 : 0, SR, 0.707f, V.Bass);
+            hs.Set("hs", Math.Abs(V.Treble) > 0.1f ? 3500 : 0, SR, 0.707f, V.Treble);
+            hp2.Set("hp", V.LowCut > 0 ? V.LowCut : 0, SR);
+            dc.Set("hp", 30, SR);
+            reverb.Room = V.Room;
+            version = Version;
+        }
+
+        public void Play(float[] data, float vol)
+        {
+            lock (gate) playing.Add(new Playing { Data = data, Vol = vol });
+        }
+
+        public void StopSounds() { lock (gate) playing.Clear(); }
+
+        /// <summary>Обробляє блок з мікрофона й повертає блок для віртуального мікрофона.</summary>
+        public void Process(short[] input, short[] output, bool pttOpen)
+        {
+            int n = input.Length;
+            if (work.Length != n) work = new float[n];
+            var x = work;
+            if (version != Version) Configure();
+            float peakIn = 0;
+            for (int i = 0; i < n; i++) { x[i] = input[i] / 32768f * InGain; float a = Math.Abs(x[i]); if (a > peakIn) peakIn = a; }
+            InLevel = Math.Max(peakIn, InLevel * 0.85f);
+
+            for (int i = 0; i < n; i++) x[i] = dc.Run(x[i]);
+
+            // шумовий гейт: тихіше порогу — тиша
+            if (GateDb > -59)
+            {
+                float th = (float)Math.Pow(10, GateDb / 20);
+                for (int i = 0; i < n; i++)
+                {
+                    float target = Math.Abs(x[i]) > th ? 1 : 0;
+                    gateGain += (target - gateGain) * (target > gateGain ? 0.02f : 0.0004f);
+                    x[i] *= gateGain;
+                }
+            }
+
+            var v = V;
+            bool fx = Enabled;
+            spec.Denoise = Denoise;
+            bool needSpec = Denoise > 0 || (fx && (Math.Abs(v.Pitch) > 0.01f || Math.Abs(v.Formant) > 0.01f || v.Robot > 0.5f || v.Whisper > 0.5f));
+            if (needSpec)
+            {
+                if (!fx) { spec.Pitch = 1; spec.Formant = 1; spec.Robot = false; spec.Whisper = false; version = -1; }
+                spec.Process(x, n);
+            }
+
+            if (fx)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    float s = x[i];
+                    t += 1.0 / SR;
+                    if (v.Ring > 0) s *= (float)Math.Sin(2 * Math.PI * v.Ring * t) * 0.8f + (v.Robot > 0.5f ? 0.2f : 0.0f);
+                    s = hp.Run(s); s = hp2.Run(s); s = lp.Run(s); s = ls.Run(s); s = hs.Run(s);
+                    if (v.Hiss > 0) s += (float)(rnd.NextDouble() * 2 - 1) * 0.02f * v.Hiss;
+                    if (v.Distort > 0)
+                    {
+                        float drive = 1 + v.Distort * 14;
+                        s = (float)(Math.Tanh(s * drive) / Math.Tanh(drive)) * (0.6f + 0.4f * (1 - v.Distort));
+                    }
+                    if (v.Tremolo > 0) s *= 1 - v.Tremolo * 0.5f * (1 + (float)Math.Sin(2 * Math.PI * 5.5 * t));
+                    chorus.Push(s + flPrev * v.Flanger * 0.6f);
+                    if (v.Chorus > 0)
+                    {
+                        float d = (0.012f + 0.006f * (float)Math.Sin(2 * Math.PI * 0.8 * t)) * SR;
+                        s = s * (1 - v.Chorus * 0.5f) + chorus.Tap(d) * v.Chorus * 0.6f;
+                    }
+                    if (v.Flanger > 0)
+                    {
+                        float d = (0.0025f + 0.002f * (float)Math.Sin(2 * Math.PI * 0.25 * t)) * SR;
+                        flPrev = chorus.Tap(d);
+                        s = s * 0.7f + flPrev * v.Flanger * 0.7f;
+                    }
+                    if (v.Echo > 0)
+                    {
+                        float e = echo.Tap(Math.Max(1, v.EchoMs) * SR / 1000f);
+                        echo.Push(s + e * Math.Min(0.9f, v.EchoFb));
+                        s += e * v.Echo;
+                    }
+                    else echo.Push(0);
+                    if (v.Reverb > 0) s = s * (1 - v.Reverb * 0.4f) + reverb.Run(s) * v.Reverb * 1.4f;
+                    x[i] = s;
+                }
+            }
+
+            // звуки саундборду
+            lock (gate)
+            {
+                for (int p = playing.Count - 1; p >= 0; p--)
+                {
+                    var pl = playing[p];
+                    for (int i = 0; i < n && pl.Pos < pl.Data.Length; i++) x[i] += pl.Data[pl.Pos++] * pl.Vol;
+                    if (pl.Pos >= pl.Data.Length) playing.RemoveAt(p);
+                }
+            }
+
+            bool silent = Muted || !pttOpen;
+            float peakOut = 0;
+            for (int i = 0; i < n; i++)
+            {
+                float s = silent ? 0 : x[i] * OutGain;
+                if (Limiter)
+                {
+                    float a = Math.Abs(s) * limGain;
+                    if (a > 0.89f) limGain = 0.89f / Math.Abs(s);
+                    else limGain += (1 - limGain) * 0.0002f;
+                    s *= limGain;
+                }
+                if (s > 1) s = 1; else if (s < -1) s = -1;
+                float a2 = Math.Abs(s); if (a2 > peakOut) peakOut = a2;
+                output[i] = (short)(s * 32767);
+            }
+            OutLevel = Math.Max(peakOut, OutLevel * 0.85f);
+        }
+    }
+}

@@ -1,0 +1,132 @@
+using System;
+using System.IO;
+
+namespace Tembr
+{
+    /// <summary>Мікрофон → обробка → віртуальний мікрофон (і навушники, і запис).</summary>
+    class AudioHost : IDisposable
+    {
+        public readonly Engine E = new Engine();
+        WaveIn input;
+        WaveOut cable, monitor;
+        WavWriter rec;
+        short[] outBuf = new short[0];
+        readonly object gate = new object();
+        public string Error = "", InputName = "", OutputName = "", MonitorName = "";
+        public bool Running, CableFound;
+        public volatile bool PttDown;
+        public bool PttEnabled;
+        public float MonitorVol = 1;
+        public string RecordingPath => rec?.Path;
+        public bool Recording => rec != null;
+
+        public const int Block = 480;    // 10 мс при 48 кГц
+
+        public void Start(Settings S)
+        {
+            Stop();
+            Error = "";
+            try
+            {
+                var ins = Devices.Inputs();
+                var outs = Devices.Outputs();
+                int inDev = Devices.Find(ins, S.InputDevice);
+                if (inDev < 0)
+                {
+                    // за замовчуванням — перший справжній мікрофон, не віртуальний кабель
+                    for (int i = 0; i < ins.Count; i++) if (!Devices.IsCable(ins[i])) { inDev = i; break; }
+                }
+                InputName = inDev >= 0 ? ins[inDev] : "мікрофон за замовчуванням";
+
+                int outDev = Devices.Find(outs, S.OutputDevice);
+                if (outDev < 0) outDev = Devices.CableOutput();
+                CableFound = outDev >= 0 && Devices.IsCable(outs[outDev]);
+                OutputName = outDev >= 0 ? outs[outDev] : "";
+
+                lock (gate)
+                {
+                    if (outDev >= 0) cable = new WaveOut(outDev, Engine.SR, Block, 16, 6, 2);
+                    if (S.Monitor)
+                    {
+                        int mon = Devices.Find(outs, S.MonitorDevice);
+                        if (mon < 0) for (int i = 0; i < outs.Count; i++) if (!Devices.IsCable(outs[i])) { mon = i; break; }
+                        MonitorName = mon >= 0 ? outs[mon] : "";
+                        monitor = new WaveOut(mon, Engine.SR, Block, 16, 6, 2);
+                    }
+                }
+                input = new WaveIn(inDev, Engine.SR, Block, 6);
+                input.Data = OnData;
+                Running = true;
+                if (!CableFound) Error = "Віртуальний кабель VB-Audio не знайдено. Голос чутно лише в навушниках (якщо ввімкнено прослуховування).";
+            }
+            catch (Exception ex)
+            {
+                Error = "Помилка звуку: " + ex.Message;
+                Stop();
+            }
+        }
+
+        void OnData(short[] inp)
+        {
+            if (outBuf.Length != inp.Length) outBuf = new short[inp.Length];
+            E.Process(inp, outBuf, !PttEnabled || PttDown);
+            lock (gate)
+            {
+                cable?.Write(outBuf);
+                if (monitor != null)
+                {
+                    if (MonitorVol >= 0.999f) monitor.Write(outBuf);
+                    else
+                    {
+                        var m = new short[outBuf.Length];
+                        for (int i = 0; i < m.Length; i++) m[i] = (short)(outBuf[i] * MonitorVol);
+                        monitor.Write(m);
+                    }
+                }
+                rec?.Write(outBuf);
+            }
+        }
+
+        public string StartRecording()
+        {
+            lock (gate)
+            {
+                if (rec != null) return rec.Path;
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Тембр — записи");
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss") + ".wav");
+                rec = new WavWriter(path, Engine.SR);
+                return path;
+            }
+        }
+
+        public string StopRecording()
+        {
+            lock (gate)
+            {
+                if (rec == null) return null;
+                string p = rec.Path;
+                rec.Dispose();
+                rec = null;
+                return p;
+            }
+        }
+
+        public void Stop()
+        {
+            Running = false;
+            input?.Dispose(); input = null;
+            lock (gate)
+            {
+                cable?.Dispose(); cable = null;
+                monitor?.Dispose(); monitor = null;
+            }
+        }
+
+        public void Dispose()
+        {
+            StopRecording();
+            Stop();
+        }
+    }
+}

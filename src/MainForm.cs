@@ -1,0 +1,948 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+
+namespace Tembr
+{
+    /// <summary>
+    /// Головне вікно: вузька смуга значків зліва, пошук і категорії зверху, сітка голосів по центру,
+    /// панель вибраного голосу праворуч і плаваюча панель з кнопками внизу.
+    /// </summary>
+    class MainForm : Form
+    {
+        readonly App app;
+        readonly Settings S;
+        readonly float k;
+        readonly Font fTitle, fHead, fRow, fSmall, fNav;
+        readonly Panel rail, header, host, right, voicesPage, banner;
+        readonly Dictionary<string, Control> pages = new Dictionary<string, Control>();
+        readonly List<RailButton> rails = new List<RailButton>();
+        readonly List<Action> refreshers = new List<Action>();
+        readonly List<Action> voiceRefreshers = new List<Action>();
+        readonly List<Chip> chips = new List<Chip>();
+        readonly Timer uiTimer;
+        readonly FlowLayoutPanel grid, chipBar;
+        readonly DockBar dock;
+        readonly TextBox search;
+        readonly Meter meterIn, meterOut;
+        TitleButton bMax;
+        Label updLabel; DarkButton updButton;
+        Label recLabel; DarkButton recButton;
+        Label voiceTitle, bannerText;
+        FlowLayoutPanel soundsPage;
+        // права панель
+        Control bigAvatar;
+        DarkButton favButton;
+        HotkeyBox voiceKey;
+        bool loading;
+        string currentPage = "", category = "Усі";
+
+        int Px(float v) => (int)Math.Round(v * k);
+
+        public MainForm(App a)
+        {
+            app = a; S = a.S;
+            using (var gr = CreateGraphics()) k = gr.DpiX / 96f;
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.None;
+            Text = "Тембр";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            BackColor = Theme.Bg; ForeColor = Theme.Ink;
+            fTitle = new Font("Segoe UI Semibold", 17f);
+            fHead = new Font("Segoe UI Semibold", 12f);
+            fRow = new Font("Segoe UI", 10.5f);
+            fSmall = new Font("Segoe UI", 9f);
+            fNav = new Font("Segoe UI Semibold", 10.5f);
+            Font = fRow;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(Px(1240), Px(780));
+
+            host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
+            right = new Panel { Dock = DockStyle.Right, Width = Px(320), BackColor = Theme.Side };
+            header = new Panel { Dock = DockStyle.Top, Height = Px(54), BackColor = Theme.Side };
+            rail = new Panel { Dock = DockStyle.Left, Width = Px(72), BackColor = Theme.Side };
+            Controls.Add(host); Controls.Add(right); Controls.Add(rail); Controls.Add(header);
+
+            search = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.Ink, Font = fRow };
+            BuildHeader();
+            BuildRail();
+
+            // ---- сторінка голосів ----
+            voicesPage = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Visible = false };
+            host.Controls.Add(voicesPage);
+            pages["Голоси"] = voicesPage;
+
+            banner = new Panel { BackColor = Color.FromArgb(46, 26, 60) };
+            bannerText = new Label { Font = fRow, ForeColor = Theme.Ink, BackColor = Color.FromArgb(46, 26, 60), AutoSize = false,
+                Text = "Щоб вас чули в іграх і Discord, потрібен віртуальний мікрофон. " +
+                       "Натисніть «Встановити»: програма сама завантажить і встановить безкоштовний VB-Cable." };
+            var bDl = new DarkButton { Text = "Встановити", Primary = true, Font = fSmall, BackColor = Color.FromArgb(46, 26, 60) };
+            var bRe = new DarkButton { Text = "Перевірити знову", Font = fSmall, BackColor = Color.FromArgb(46, 26, 60) };
+            bDl.Click += (o, e) => InstallCable();
+            bRe.Click += (o, e) => app.RestartAudio();
+            banner.Controls.AddRange(new Control[] { bannerText, bDl, bRe });
+            banner.Resize += (o, e) =>
+            {
+                bDl.SetBounds(banner.Width - Px(196), Px(12), Px(180), Px(36));
+                bRe.SetBounds(banner.Width - Px(196), Px(54), Px(180), Px(32));
+                bannerText.SetBounds(Px(18), Px(10), banner.Width - Px(230), banner.Height - Px(20));
+            };
+            voicesPage.Controls.Add(banner);
+
+            chipBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoScroll = false };
+            foreach (var c in Voice.Categories)
+            {
+                var cc = c;
+                var chip = new Chip { Text = c, Font = fSmall, Selected = c == category };
+                chip.Size = new Size(TextRenderer.MeasureText(c, fSmall).Width + Px(28), Px(34));
+                chip.Margin = new Padding(0, 0, Px(8), 0);
+                chip.Click += (o, e) => { category = cc; foreach (var ch in chips) { ch.Selected = ch.Text == cc; ch.Invalidate(); } FillGrid(); };
+                chips.Add(chip);
+                chipBar.Controls.Add(chip);
+            }
+            voicesPage.Controls.Add(chipBar);
+
+            grid = new FlowLayoutPanel { BackColor = Theme.Bg, AutoScroll = true, WrapContents = true, Padding = new Padding(0, 0, 0, Px(120)) };
+            grid.HandleCreated += (o, e) => { try { Native.SetWindowTheme(grid.Handle, "DarkMode_Explorer", null); } catch { } };
+            voicesPage.Controls.Add(grid);
+
+            dock = new DockBar
+            {
+                FxOn = () => S.On, MicMuted = () => app.Host.E.Muted, Hearing = () => S.Monitor,
+                Level = () => app.Host.E.OutLevel,
+                FxClick = () => { S.On = !S.On; app.Changed(); },
+                MicClick = () => { app.Host.E.Muted = !app.Host.E.Muted; app.UpdateTray(); app.RaiseState(); },
+                HearClick = () => app.ToggleMonitor()
+            };
+            voicesPage.Controls.Add(dock);
+            dock.BringToFront();
+            voicesPage.Resize += (o, e) => LayoutVoices();
+            search.TextChanged += (o, e) => { if (currentPage != "Голоси") ShowPage("Голоси"); FillGrid(); };
+
+            // ---- права панель ----
+            BuildRight();
+            meterIn = new Meter { Label = "Мікрофон", Font = fSmall, BackColor = Theme.Side, Level = () => app.Host.E.InLevel };
+            meterOut = new Meter { Label = "Вихід", Font = fSmall, BackColor = Theme.Side, Level = () => app.Host.E.OutLevel };
+            right.Controls.Add(meterIn); right.Controls.Add(meterOut);
+
+            // ---- інші сторінки ----
+            BuildSoundboard();
+            BuildEditor();
+            BuildClean();
+            BuildDevices();
+            BuildPtt();
+            BuildHotkeys();
+            BuildRecord();
+            BuildUpdates();
+            BuildSystem();
+            BuildAbout();
+
+            FillGrid();
+            ShowPage("Голоси");
+
+            app.VoiceChanged += OnVoiceChanged;
+            app.StateChanged += OnState;
+            app.UpdateChanged += UpdateInfo;
+            uiTimer = new Timer { Interval = 33 };
+            uiTimer.Tick += (o, e) =>
+            {
+                if (!Visible || WindowState == FormWindowState.Minimized) return;
+                meterIn.Tick(); meterOut.Tick();
+                if (currentPage == "Голоси") dock.Invalidate();
+            };
+            uiTimer.Start();
+            Refresh2();
+            OnState();
+            UpdateInfo();
+        }
+
+        // ---------- заголовок і смуга значків ----------
+        void BuildHeader()
+        {
+            var appIcon = new PictureBox { Size = new Size(Px(26), Px(26)), Location = new Point(Px(22), Px(14)), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Side };
+            try { appIcon.Image = (Icon ?? SystemIcons.Application).ToBitmap(); } catch { }
+            var title = new Label { Text = "ТЕМБР", Font = fHead, ForeColor = Theme.Ink, AutoSize = true, Location = new Point(Px(56), Px(15)), BackColor = Theme.Side };
+            var searchBox = new Panel { BackColor = Theme.Card, Location = new Point(Px(140), Px(10)), Size = new Size(Px(360), Px(34)) };
+            var lens = new PictureBox { BackColor = Theme.Card, Location = new Point(Px(10), Px(8)), Size = new Size(Px(18), Px(18)) };
+            lens.Paint += (o, e) => { e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; using (var p = new Pen(Theme.Mute, 1.6f)) { e.Graphics.DrawEllipse(p, 1, 1, lens.Width * 0.6f, lens.Width * 0.6f); e.Graphics.DrawLine(p, lens.Width * 0.55f, lens.Width * 0.55f, lens.Width - 2, lens.Width - 2); } };
+            search.Location = new Point(Px(36), Px(7)); search.Width = Px(310);
+            var ph = new Label { Text = "Пошук голосу", Font = fRow, ForeColor = Theme.Mute, BackColor = Theme.Card, AutoSize = true, Location = new Point(Px(34), Px(6)) };
+            ph.Click += (o, e) => search.Focus();
+            search.TextChanged += (o, e) => ph.Visible = search.Text.Length == 0;
+            searchBox.Controls.AddRange(new Control[] { lens, search, ph });
+            ph.BringToFront();
+            searchBox.Paint += (o, e) => { };
+            searchBox.Resize += (o, e) => { using (var p = Theme.Round(new RectangleF(0, 0, searchBox.Width, searchBox.Height), Px(8))) searchBox.Region = new Region(p); };
+
+            var bClose = new TitleButton { Icon = Ico.Close, Size = new Size(Px(52), Px(54)), BackColor = Theme.Side };
+            var bExit = new TitleButton { Icon = Ico.Power, Size = new Size(Px(52), Px(54)), BackColor = Theme.Side };
+            bMax = new TitleButton { Icon = Ico.Maximize, Size = new Size(Px(52), Px(54)), BackColor = Theme.Side };
+            var bMin = new TitleButton { Icon = Ico.Minimize, Size = new Size(Px(52), Px(54)), BackColor = Theme.Side };
+            var tips = new ToolTip();
+            tips.SetToolTip(bMin, "Згорнути");
+            tips.SetToolTip(bMax, "На весь екран / звичайне вікно");
+            tips.SetToolTip(bExit, "Вийти повністю: голос стане звичайним");
+            tips.SetToolTip(bClose, "Закрити вікно: голос і далі змінюється");
+            bClose.Click += (o, e) => Close();
+            bExit.Click += (o, e) => app.Exit();
+            bMax.Click += (o, e) => ToggleMax();
+            bMin.Click += (o, e) => WindowState = FormWindowState.Minimized;
+            header.Controls.AddRange(new Control[] { appIcon, title, searchBox, bMin, bMax, bExit, bClose });
+            header.Resize += (o, e) =>
+            {
+                bClose.Location = new Point(header.Width - bClose.Width, 0);
+                bExit.Location = new Point(bClose.Left - bExit.Width, 0);
+                bMax.Location = new Point(bExit.Left - bMax.Width, 0);
+                bMin.Location = new Point(bMax.Left - bMin.Width, 0);
+            };
+            foreach (Control c in new Control[] { header, title, appIcon })
+                c.MouseDown += (o, e) =>
+                {
+                    if (e.Button != MouseButtons.Left) return;
+                    if (e.Clicks >= 2) { ToggleMax(); return; }
+                    if (WindowState == FormWindowState.Maximized) return;
+                    Native.ReleaseCapture();
+                    Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+                };
+        }
+
+        void BuildRail()
+        {
+            var items = new[]
+            {
+                Tuple.Create("Голоси", Ico.Voice), Tuple.Create("Саундборд", Ico.Speaker), Tuple.Create("Конструктор", Ico.Sliders),
+                Tuple.Create("Чистий звук", Ico.Clean), Tuple.Create("Пристрої", Ico.Headphones), Tuple.Create("Налаштування", Ico.System)
+            };
+            var tips = new ToolTip();
+            int y = Px(14);
+            foreach (var it in items)
+            {
+                string n = it.Item1;
+                var b = new RailButton { Icon = it.Item2, Text = n, BackColor = Theme.Side, Bounds = new Rectangle(0, y, Px(72), Px(56)) };
+                tips.SetToolTip(b, n);
+                b.Click += (o, e) => ShowPage(n);
+                rail.Controls.Add(b); rails.Add(b);
+                y += Px(60);
+            }
+            var about = new RailButton { Icon = Ico.Info, Text = "Про програму", BackColor = Theme.Side, Size = new Size(Px(72), Px(56)), Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
+            tips.SetToolTip(about, "Про програму");
+            about.Click += (o, e) => ShowPage("Про програму");
+            rail.Controls.Add(about); rails.Add(about);
+            rail.Resize += (o, e) => about.Location = new Point(0, rail.Height - Px(70));
+        }
+
+        void ToggleMax()
+        {
+            if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
+            else { MaximizedBounds = Screen.FromHandle(Handle).WorkingArea; WindowState = FormWindowState.Maximized; }
+            bMax.Icon = WindowState == FormWindowState.Maximized ? Ico.Restore : Ico.Maximize;
+            bMax.Invalidate();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get { var cp = base.CreateParams; cp.ClassStyle |= 0x20000; return cp; }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { int on = 1; Native.DwmSetWindowAttribute(Handle, 20, ref on, 4); } catch { }
+            try { int round = 2; Native.DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); app.OnWindowHidden(); return; }
+            uiTimer.Stop();
+            app.VoiceChanged -= OnVoiceChanged; app.StateChanged -= OnState; app.UpdateChanged -= UpdateInfo;
+            base.OnFormClosing(e);
+        }
+
+        void ShowPage(string name)
+        {
+            foreach (var p in pages.Values) p.Visible = false;
+            var pg = pages[name];
+            pg.Visible = true; pg.BringToFront();
+            currentPage = name;
+            right.Visible = name == "Голоси";
+            if (pg is FlowLayoutPanel f) FitRows(f);
+            foreach (var b in rails) { b.Selected = b.Text == name; b.Invalidate(); }
+        }
+
+        // ---------- сітка голосів ----------
+        void LayoutVoices()
+        {
+            int pad = Px(24), w = voicesPage.Width - pad * 2, y = Px(16);
+            banner.Visible = !app.Host.CableFound;
+            if (banner.Visible) { banner.SetBounds(pad, y, w, Px(98)); y += Px(112); }
+            chipBar.SetBounds(pad, y, w, Px(38)); y += Px(52);
+            grid.SetBounds(pad, y, w + Px(8), Math.Max(Px(100), voicesPage.Height - y));
+            int dw = Px(300), dh = Px(92);
+            dock.SetBounds((voicesPage.Width - dw) / 2, voicesPage.Height - dh - Px(18), dw, dh);
+            dock.BringToFront();
+        }
+
+        void FillGrid()
+        {
+            grid.SuspendLayout();
+            foreach (Control c in grid.Controls) c.Dispose();
+            grid.Controls.Clear();
+            string q = search.Text.Trim().ToLowerInvariant();
+            foreach (var v in app.Voices)
+            {
+                if (q.Length > 0 && v.Name.ToLowerInvariant().IndexOf(q) < 0) continue;
+                if (q.Length == 0 && category != "Усі")
+                {
+                    if (category == "Улюблені" ? !app.IsFavorite(v) : v.Cat != category) continue;
+                }
+                var vv = v;
+                int key = app.VoiceKey(v);
+                var t = new AvatarTile
+                {
+                    V = v, Selected = v == app.Selected, Favorite = app.IsFavorite(v), Font = fSmall,
+                    Badge = key != 0 ? Hotkeys.Text(key) : "",
+                    Size = new Size(Px(132), Px(166)), Margin = new Padding(0, 0, Px(6), Px(6))
+                };
+                t.Click += (o, e) => app.SelectVoice(vv);
+                grid.Controls.Add(t);
+            }
+            if (q.Length == 0 && (category == "Усі" || category == "Мої"))
+            {
+                var add = new DarkButton { Text = "+ Свій голос", Font = fRow, Size = new Size(Px(132), Px(132)), Margin = new Padding(Px(10), Px(10), Px(6), Px(30)), BackColor = Theme.Bg };
+                add.Click += (o, e) => ShowPage("Конструктор");
+                grid.Controls.Add(add);
+            }
+            if (grid.Controls.Count == 0)
+                grid.Controls.Add(new Label { Text = category == "Улюблені" ? "Тут з'являться голоси, які ви позначите сердечком." : "Нічого не знайдено.",
+                    Font = fRow, ForeColor = Theme.Mute, AutoSize = true, Margin = new Padding(0, Px(20), 0, 0) });
+            grid.ResumeLayout();
+        }
+
+        // ---------- права панель ----------
+        void BuildRight()
+        {
+            bigAvatar = new Panel { BackColor = Theme.Side };
+            bigAvatar.Paint += (o, e) =>
+            {
+                var g = e.Graphics;
+                float d = Math.Min(bigAvatar.Width * 0.46f, Px(140));
+                var r = new RectangleF((bigAvatar.Width - d) / 2, Px(22), d, d);
+                Avatars.Draw(g, app.Working, r, S.On && !app.Host.E.Muted);
+                using (var f = new Font("Segoe UI Semibold", 15f))
+                    TextRenderer.DrawText(g, app.Selected.Name, f, new Rectangle(0, (int)r.Bottom + Px(16), bigAvatar.Width, Px(32)), Theme.Ink,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+                string sub = app.Selected.Builtin ? "Голос «Тембру» · " + app.Selected.Cat : "Ваш голос";
+                if (!S.On) sub = "Ефекти вимкнено";
+                if (app.Host.E.Muted) sub = "Мікрофон вимкнено";
+                TextRenderer.DrawText(g, sub, fSmall, new Rectangle(0, (int)r.Bottom + Px(48), bigAvatar.Width, Px(20)), Theme.Mute, TextFormatFlags.HorizontalCenter);
+            };
+            right.Controls.Add(bigAvatar);
+
+            favButton = new DarkButton { Font = fSmall, BackColor = Theme.Side };
+            favButton.Click += (o, e) => { app.ToggleFavorite(app.Selected); FillGrid(); };
+            right.Controls.Add(favButton);
+            voiceKey = new HotkeyBox { Font = fSmall, BackColor = Theme.Side };
+            voiceKey.CaptureChanged += (o, e) => app.SuspendHotkeys(voiceKey.Capturing);
+            voiceKey.ComboChanged += (o, e) => { app.SetVoiceKey(app.Selected, voiceKey.Combo); FillGrid(); voiceKey.Busy = app.BusyHotkeys.Contains(1000 + app.Voices.IndexOf(app.Selected)); voiceKey.Invalidate(); };
+            right.Controls.Add(voiceKey);
+            voiceRefreshers.Add(() =>
+            {
+                bool fav = app.IsFavorite(app.Selected);
+                favButton.Text = fav ? "♥  В улюблених" : "♡  До улюблених";
+                favButton.Primary = fav; favButton.Invalidate();
+                voiceKey.Combo = app.VoiceKey(app.Selected);
+                voiceKey.Busy = app.BusyHotkeys.Contains(1000 + app.Voices.IndexOf(app.Selected));
+                voiceKey.Invalidate();
+                bigAvatar.Invalidate();
+            });
+
+            var sliders = new List<Control>();
+            Action<string, int, int, Func<int>, Action<int>, Func<int, string>, List<Action>> add = (label, min, max, get, set, fmt, refs) =>
+            {
+                var l = new Label { Text = label, Font = fSmall, ForeColor = Theme.Mute, BackColor = Theme.Side, AutoSize = false };
+                var sl = new Slider { Min = min, Max = max, Step = 1, Font = fSmall, BackColor = Theme.Side };
+                if (fmt != null) sl.Format = fmt;
+                sl.ValueChanged += (o, e) => { if (loading) return; set(sl.Value); };
+                refs.Add(() => sl.Value = get());
+                right.Controls.Add(l); right.Controls.Add(sl);
+                sliders.Add(l); sliders.Add(sl);
+            };
+            add("Гучність голосу", 10, 300, () => S.OutGain, v => { S.OutGain = v; app.Changed(); }, v => v + "%", refreshers);
+            add("Висота", -12, 12, () => (int)Math.Round(app.Working.Pitch), v => { app.Working.Pitch = v; app.WorkingChanged(); }, Semi, voiceRefreshers);
+            add("Тембр", -12, 12, () => (int)Math.Round(app.Working.Formant), v => { app.Working.Formant = v; app.WorkingChanged(); }, Semi, voiceRefreshers);
+            add("Баси", -12, 12, () => (int)Math.Round(app.Working.Bass), v => { app.Working.Bass = v; app.WorkingChanged(); }, Db, voiceRefreshers);
+            add("Верхи", -12, 12, () => (int)Math.Round(app.Working.Treble), v => { app.Working.Treble = v; app.WorkingChanged(); }, Db, voiceRefreshers);
+            var more = new DarkButton { Text = "Усі ефекти в конструкторі", Font = fSmall, BackColor = Theme.Side };
+            more.Click += (o, e) => ShowPage("Конструктор");
+            right.Controls.Add(more);
+
+            right.Resize += (o, e) =>
+            {
+                int pad = Px(20), w = right.Width - pad * 2, y = 0;
+                bigAvatar.SetBounds(0, 0, right.Width, Px(230)); y = Px(236);
+                favButton.SetBounds(pad, y, (w - Px(8)) / 2, Px(34));
+                voiceKey.SetBounds(pad + (w + Px(8)) / 2, y, (w - Px(8)) / 2, Px(34)); y += Px(50);
+                for (int i = 0; i < sliders.Count; i += 2)
+                {
+                    sliders[i].SetBounds(pad, y, w, Px(18)); y += Px(20);
+                    sliders[i + 1].SetBounds(pad - Px(4), y, w + Px(8), Px(28)); y += Px(32);
+                }
+                more.SetBounds(pad, y + Px(4), w, Px(36));
+                meterIn.SetBounds(pad, right.Height - Px(100), w, Px(36));
+                meterOut.SetBounds(pad, right.Height - Px(56), w, Px(36));
+            };
+        }
+
+        void OnVoiceChanged()
+        {
+            FillGrid();
+            loading = true;
+            foreach (var r in voiceRefreshers) r();
+            loading = false;
+        }
+
+        void OnState()
+        {
+            bigAvatar.Invalidate();
+            dock.Invalidate();
+            if (banner.Visible != !app.Host.CableFound) LayoutVoices();
+            if (recLabel != null)
+            {
+                recLabel.Text = app.Host.Recording ? "Йде запис: " + app.Host.RecordingPath : "Записи зберігаються в «Документи → Тембр — записи».";
+                recButton.Text = app.Host.Recording ? "Зупинити запис" : "Почати запис";
+                recButton.Invalidate();
+            }
+        }
+
+        public void InstallCable()
+        {
+            using (var d = new CableDialog(app, fRow, k)) d.ShowDialog(this);
+            LayoutVoices();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            // перший запуск без віртуального мікрофона: одразу пропонуємо встановити
+            if (!app.Host.CableFound && !S.CableAsked)
+                BeginInvoke(new Action(InstallCable));
+        }
+
+        static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        }
+
+        // ---------- будівельні блоки ----------
+        FlowLayoutPanel Page(string name)
+        {
+            Control existing;
+            if (pages.TryGetValue(name, out existing) && existing is FlowLayoutPanel ef) return ef;
+            var p = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true,
+                BackColor = Theme.Bg, Padding = new Padding(Px(8), 0, Px(8), Px(24)), Visible = false
+            };
+            p.Resize += (o, e) => FitRows(p);
+            p.HandleCreated += (o, e) => { try { Native.SetWindowTheme(p.Handle, "DarkMode_Explorer", null); } catch { } };
+            host.Controls.Add(p);
+            pages[name] = p;
+            return p;
+        }
+
+        void FitRows(FlowLayoutPanel p)
+        {
+            int w = p.ClientSize.Width - p.Padding.Horizontal - Px(26);
+            foreach (Control c in p.Controls) c.Width = Math.Max(Px(320), w);
+        }
+
+        void Section(FlowLayoutPanel p, string text)
+        {
+            p.Controls.Add(new Label
+            {
+                Text = text, Font = fHead, ForeColor = Theme.Gold, AutoSize = false, Height = Px(40),
+                TextAlign = ContentAlignment.BottomLeft, Margin = new Padding(Px(12), Px(8), Px(12), Px(4))
+            });
+        }
+
+        Panel Row(FlowLayoutPanel page, string title, string desc, Control ctl, int ctlW, int ctlH)
+        {
+            var p = new Panel { Height = Px(desc == null ? 54 : 70), BackColor = Theme.Card, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
+            var t = new Label { Text = title, Font = fRow, ForeColor = Theme.Ink, AutoSize = false, BackColor = Theme.Card };
+            var d = desc == null ? null : new Label { Text = desc, Font = fSmall, ForeColor = Theme.Mute, AutoSize = false, BackColor = Theme.Card };
+            ctl.Size = new Size(Px(ctlW), Px(ctlH));
+            if (!(ctl is ComboBox)) ctl.BackColor = Theme.Card;
+            p.Controls.Add(t);
+            if (d != null) p.Controls.Add(d);
+            p.Controls.Add(ctl);
+            p.Resize += (o, e) =>
+            {
+                ctl.Location = new Point(p.Width - ctl.Width - Px(16), (p.Height - ctl.Height) / 2);
+                int tw = Math.Max(Px(80), ctl.Left - Px(32));
+                t.SetBounds(Px(16), desc == null ? (p.Height - Px(24)) / 2 : Px(12), tw, Px(24));
+                if (d != null) d.SetBounds(Px(16), Px(38), tw, Px(22));
+            };
+            page.Controls.Add(p);
+            return p;
+        }
+
+        void ToggleRow(FlowLayoutPanel page, string title, string desc, Func<bool> get, Action<bool> set, List<Action> refs = null)
+        {
+            var t = new Toggle();
+            t.CheckedChanged += (o, e) => { if (loading) return; set(t.Checked); };
+            (refs ?? refreshers).Add(() => t.Checked = get());
+            Row(page, title, desc, t, 52, 28);
+        }
+
+        void SliderRow(FlowLayoutPanel page, string title, string desc, int min, int max, Func<int> get, Action<int> set,
+            Func<int, string> fmt = null, int step = 5, List<Action> refs = null)
+        {
+            var s = new Slider { Min = min, Max = max, Step = step, Font = fRow };
+            if (fmt != null) s.Format = fmt;
+            s.ValueChanged += (o, e) => { if (loading) return; set(s.Value); };
+            (refs ?? refreshers).Add(() => s.Value = get());
+            Row(page, title, desc, s, 320, 32);
+        }
+
+        void ButtonRow(FlowLayoutPanel page, string title, string desc, string btn, Action click, bool primary = false)
+        {
+            var b = new DarkButton { Text = btn, Font = fRow, Primary = primary };
+            b.Click += (o, e) => click();
+            Row(page, title, desc, b, 220, 36);
+        }
+
+        void InfoText(FlowLayoutPanel page, string text)
+        {
+            var l = new Label
+            {
+                Text = text, Font = fRow, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false,
+                Padding = new Padding(Px(16), Px(12), Px(16), Px(12)), Margin = new Padding(Px(12), Px(3), Px(12), Px(3))
+            };
+            l.Resize += (o, e) =>
+            {
+                var sz = TextRenderer.MeasureText(l.Text, l.Font, new Size(l.Width - l.Padding.Horizontal, 0), TextFormatFlags.WordBreak);
+                int h = sz.Height + l.Padding.Vertical + Px(4);
+                if (l.Height != h) l.Height = h;
+            };
+            page.Controls.Add(l);
+        }
+
+        void Refresh2()
+        {
+            loading = true;
+            foreach (var r in refreshers) r();
+            foreach (var r in voiceRefreshers) r();
+            loading = false;
+        }
+
+        // Повзунок параметра поточного голосу
+        void VoiceSlider(FlowLayoutPanel p, string title, string desc, string field, float min, float max, float scale, Func<int, string> fmt)
+        {
+            SliderRow(p, title, desc, (int)(min * scale), (int)(max * scale),
+                () => (int)Math.Round(app.Working.Get(field) * scale),
+                v => { app.Working.Set(field, v / scale); app.WorkingChanged(); },
+                fmt, 1, voiceRefreshers);
+        }
+
+        void VoiceToggle(FlowLayoutPanel p, string title, string desc, string field)
+        {
+            ToggleRow(p, title, desc, () => app.Working.Get(field) > 0.5f, v => { app.Working.Set(field, v ? 1 : 0); app.WorkingChanged(); }, voiceRefreshers);
+        }
+
+        static string Semi(int v) => v == 0 ? "0" : (v > 0 ? "+" : "") + v + " пт";
+        static string Pct(int v) => v == 0 ? "вимк." : v + "%";
+        static string Db(int v) => (v > 0 ? "+" : "") + v + " дБ";
+
+        // ---------- конструктор ----------
+        void BuildEditor()
+        {
+            var p = Page("Конструктор");
+            var top = new Panel { Height = Px(118), BackColor = Theme.Card, Margin = new Padding(Px(12), Px(16), Px(12), Px(3)) };
+            voiceTitle = new Label { Font = fTitle, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false };
+            var hint = new Label { Font = fSmall, ForeColor = Theme.Mute, BackColor = Theme.Card, AutoSize = false,
+                Text = "Зміни звучать одразу. Щоб не загубити їх, збережіть голос." };
+            var bSave = new DarkButton { Text = "Зберегти", Primary = true, Font = fSmall };
+            var bNew = new DarkButton { Text = "Зберегти як новий", Font = fSmall };
+            var bRen = new DarkButton { Text = "Перейменувати", Font = fSmall };
+            var bDel = new DarkButton { Text = "Видалити", Font = fSmall };
+            var bReset = new DarkButton { Text = "Скасувати зміни", Font = fSmall };
+            var btns = new[] { bSave, bNew, bRen, bDel, bReset };
+            foreach (var b in btns) { b.BackColor = Theme.Card; top.Controls.Add(b); }
+            top.Controls.Add(voiceTitle); top.Controls.Add(hint);
+            top.Resize += (o, e) =>
+            {
+                voiceTitle.SetBounds(Px(16), Px(10), top.Width - Px(32), Px(36));
+                hint.SetBounds(Px(16), Px(46), top.Width - Px(32), Px(20));
+                int x = Px(16);
+                foreach (var b in btns)
+                {
+                    int w = TextRenderer.MeasureText(b.Text, b.Font).Width + Px(32);
+                    b.SetBounds(x, Px(72), w, Px(34)); x += w + Px(8);
+                }
+            };
+            bSave.Click += (o, e) =>
+            {
+                if (app.Selected.Builtin) { var n = Prompt("Назва нового голосу", app.Selected.Name + " (мій)"); if (n != null) app.SaveWorkingAsNew(n); }
+                else app.SaveWorking();
+            };
+            bNew.Click += (o, e) => { var n = Prompt("Назва нового голосу", app.Selected.Name + " 2"); if (n != null) app.SaveWorkingAsNew(n); };
+            bRen.Click += (o, e) =>
+            {
+                if (app.Selected.Builtin) { Msg("Вбудовані голоси не можна перейменувати. Збережіть копію як новий голос."); return; }
+                var n = Prompt("Нова назва", app.Selected.Name); if (n != null) app.RenameSelected(n);
+            };
+            bDel.Click += (o, e) =>
+            {
+                if (app.Selected.Builtin) { Msg("Вбудовані голоси не можна видалити."); return; }
+                if (MessageBox.Show(this, "Видалити голос «" + app.Selected.Name + "»?", "Тембр", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    app.DeleteSelected();
+            };
+            bReset.Click += (o, e) => app.ResetWorking();
+            voiceRefreshers.Add(() => voiceTitle.Text = app.Selected.Name + (app.Selected.Builtin ? "  ·  вбудований" : ""));
+            p.Controls.Add(top);
+
+            Section(p, "Висота й тембр");
+            VoiceSlider(p, "Висота голосу", "Вище чи нижче, у півтонах", "Pitch", -12, 12, 1, Semi);
+            VoiceSlider(p, "Тембр (форманти)", "Вліво — більший, «дорослий» голос, вправо — менший, дитячий", "Formant", -12, 12, 1, Semi);
+            VoiceToggle(p, "Робот", "Монотонний металевий голос", "Robot");
+            VoiceToggle(p, "Шепіт", "Голос без тону, як пошепки", "Whisper");
+            Section(p, "Ефекти");
+            VoiceSlider(p, "Металевий відтінок", "Кільцева модуляція, частота в герцах", "Ring", 0, 1000, 1, v => v == 0 ? "вимк." : v + " Гц");
+            VoiceSlider(p, "Перевантаження", "Хрипкий, «розірваний» звук", "Distort", 0, 1, 100, Pct);
+            VoiceSlider(p, "Хорус", "Наче говорить кілька людей", "Chorus", 0, 1, 100, Pct);
+            VoiceSlider(p, "Флэнжер", "Космічне «свистіння»", "Flanger", 0, 1, 100, Pct);
+            VoiceSlider(p, "Тремоло", "Голос тремтить", "Tremolo", 0, 1, 100, Pct);
+            VoiceSlider(p, "Шум рації", null, "Hiss", 0, 1, 100, Pct);
+            Section(p, "Простір");
+            VoiceSlider(p, "Луна", null, "Echo", 0, 1, 100, Pct);
+            VoiceSlider(p, "Затримка луни", null, "EchoMs", 50, 1000, 1, v => v + " мс");
+            VoiceSlider(p, "Повтори луни", null, "EchoFb", 0, 0.9f, 100, v => v + "%");
+            VoiceSlider(p, "Реверберація", "Відлуння приміщення", "Reverb", 0, 1, 100, Pct);
+            VoiceSlider(p, "Розмір приміщення", null, "Room", 0, 1, 100, v => v + "%");
+            Section(p, "Частоти");
+            VoiceSlider(p, "Прибрати низи до", "Робить голос тоншим, як у рації", "LowCut", 0, 1500, 1, v => v == 0 ? "вимк." : v + " Гц");
+            VoiceSlider(p, "Прибрати верхи від", "Робить голос глухим, як з-за стіни", "HighCut", 0, 8000, 1, v => v == 0 ? "вимк." : v + " Гц");
+            VoiceSlider(p, "Баси", null, "Bass", -12, 12, 1, Db);
+            VoiceSlider(p, "Верхи", null, "Treble", -12, 12, 1, Db);
+        }
+
+        // ---------- чистий звук ----------
+        void BuildClean()
+        {
+            var p = Page("Чистий звук");
+            Section(p, "Гучність");
+            SliderRow(p, "Підсилення мікрофона", null, 10, 400, () => S.InGain, v => { S.InGain = v; app.Changed(); });
+            SliderRow(p, "Гучність на виході", "Як голосно вас чують інші", 10, 300, () => S.OutGain, v => { S.OutGain = v; app.Changed(); });
+            ToggleRow(p, "Обмежувач", "Не дає голосу «хрипіти» від перевантаження", () => S.Limiter, v => { S.Limiter = v; app.Changed(); });
+            Section(p, "Шум");
+            SliderRow(p, "Шумовий поріг", "Тихіші звуки (клавіатура, вентилятор) не передаються", -60, -20, () => S.GateDb, v => { S.GateDb = v; app.Changed(); },
+                v => v <= -60 ? "вимк." : v + " дБ", 1);
+            SliderRow(p, "Шумоподавлення", "Прибирає постійний шум: гул, шипіння, вентилятор", 0, 100, () => S.Denoise, v => { S.Denoise = v; app.Changed(); }, Pct);
+            Section(p, "Затримка");
+            ToggleRow(p, "Низька затримка", "Голос швидший, але зміна висоти звучить трохи грубіше", () => S.LowLatency, v => { S.LowLatency = v; app.Changed(); });
+        }
+
+        // ---------- саундборд ----------
+        void BuildSoundboard()
+        {
+            soundsPage = Page("Саундборд");
+            RebuildSounds();
+        }
+
+        void RebuildSounds()
+        {
+            var p = soundsPage;
+            p.SuspendLayout();
+            foreach (Control c in p.Controls) c.Dispose();
+            p.Controls.Clear();
+            Section(p, "Саундборд");
+            InfoText(p, "Звуки чують інші гравці так само, як ваш голос. Підтримуються WAV-файли. Кожному звуку можна призначити гарячу клавішу.");
+            var bar = new Panel { Height = Px(52), BackColor = Theme.Bg, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
+            var bAdd = new DarkButton { Text = "+ Додати звуки", Primary = true, Font = fRow, BackColor = Theme.Bg };
+            var bStop = new DarkButton { Text = "Зупинити всі", Font = fRow, BackColor = Theme.Bg };
+            bar.Controls.Add(bAdd); bar.Controls.Add(bStop);
+            bar.Resize += (o, e) => { bAdd.SetBounds(0, Px(6), Px(190), Px(40)); bStop.SetBounds(Px(200), Px(6), Px(170), Px(40)); };
+            bAdd.Click += (o, e) => AddSounds();
+            bStop.Click += (o, e) => app.Host.E.StopSounds();
+            p.Controls.Add(bar);
+            SliderRow(p, "Загальна гучність звуків", null, 0, 200, () => S.SoundVolume, v => { S.SoundVolume = v; S.Save(); });
+            if (app.Sounds.Count > 0) Section(p, "Ваші звуки");
+            foreach (var snd in app.Sounds)
+            {
+                var s = snd;
+                var row = new Panel { Height = Px(64), BackColor = Theme.Card, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
+                var name = new Label { Text = s.Name, Font = fRow, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };
+                var play = new DarkButton { Text = "▶", Primary = true, Font = fRow, BackColor = Theme.Card };
+                var hk = new HotkeyBox { Font = fSmall, Combo = s.Hotkey, BackColor = Theme.Card, Busy = app.BusyHotkeys.Contains(200 + app.Sounds.IndexOf(s)) };
+                var vol = new Slider { Min = 0, Max = 200, Step = 5, Font = fSmall, BackColor = Theme.Card };
+                vol.Value = s.Volume;
+                var del = new DarkButton { Text = "Видалити", Font = fSmall, BackColor = Theme.Card };
+                row.Controls.AddRange(new Control[] { play, name, hk, vol, del });
+                row.Resize += (o, e) =>
+                {
+                    int h = row.Height;
+                    play.SetBounds(Px(12), (h - Px(40)) / 2, Px(44), Px(40));
+                    del.SetBounds(row.Width - Px(112), (h - Px(34)) / 2, Px(100), Px(34));
+                    vol.SetBounds(del.Left - Px(190), (h - Px(30)) / 2, Px(180), Px(30));
+                    hk.SetBounds(vol.Left - Px(230), (h - Px(34)) / 2, Px(220), Px(34));
+                    name.SetBounds(Px(68), 0, Math.Max(Px(60), hk.Left - Px(80)), h);
+                };
+                play.Click += (o, e) => { var err = app.PlaySound(s); if (err != null) Msg("Не вдалося відтворити «" + s.Name + "»: " + err); };
+                hk.CaptureChanged += (o, e) => app.SuspendHotkeys(hk.Capturing);
+                hk.ComboChanged += (o, e) => { s.Hotkey = hk.Combo; app.SaveSounds(); hk.Busy = app.BusyHotkeys.Contains(200 + app.Sounds.IndexOf(s)); hk.Invalidate(); };
+                vol.ValueChanged += (o, e) => { s.Volume = vol.Value; Settings.SaveSounds(app.Sounds); };
+                del.Click += (o, e) => { app.Sounds.Remove(s); app.SaveSounds(); RebuildSounds(); };
+                p.Controls.Add(row);
+            }
+            p.ResumeLayout();
+            FitRows(p);
+        }
+
+        void AddSounds()
+        {
+            using (var dlg = new OpenFileDialog { Filter = "Звукові файли WAV|*.wav", Multiselect = true, Title = "Додати звуки" })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                foreach (var f in dlg.FileNames)
+                {
+                    try
+                    {
+                        var data = Wav.Load(f, Engine.SR);
+                        app.Sounds.Add(new Sound { Name = Path.GetFileNameWithoutExtension(f), Path = f, Data = data });
+                    }
+                    catch (Exception ex) { Msg("Файл «" + Path.GetFileName(f) + "» не підходить: " + ex.Message); }
+                }
+                app.SaveSounds();
+                RebuildSounds();
+            }
+        }
+
+        // ---------- пристрої ----------
+        void BuildDevices()
+        {
+            var p = Page("Пристрої");
+            Section(p, "Звідки й куди");
+            ComboRow(p, "Ваш мікрофон", "Справжній мікрофон, з якого береться голос", () => Devices.Inputs(), () => S.InputDevice, v => S.InputDevice = v);
+            ComboRow(p, "Віртуальний мікрофон", "Сюди йде змінений голос. Зазвичай це «CABLE Input»", () => Devices.Outputs(), () => S.OutputDevice, v => S.OutputDevice = v);
+            Section(p, "Прослуховування");
+            ToggleRow(p, "Чути себе в навушниках", "Щоб налаштовувати голос на слух", () => S.Monitor, v => { S.Monitor = v; S.Save(); app.RestartAudio(); });
+            ComboRow(p, "Навушники", null, () => Devices.Outputs(), () => S.MonitorDevice, v => S.MonitorDevice = v);
+            SliderRow(p, "Гучність у навушниках", null, 0, 100, () => (int)(app.Host.MonitorVol * 100), v => app.Host.MonitorVol = v / 100f);
+            Section(p, "Як це працює");
+            InfoText(p, "1. Встановіть віртуальний мікрофон кнопкою нижче (безкоштовний VB-Audio Cable).\n" +
+                        "2. Тут оберіть свій мікрофон, а віртуальним мікрофоном — «CABLE Input».\n" +
+                        "3. У Discord, Telegram, грі чи OBS оберіть мікрофоном «CABLE Output».\n" +
+                        "Готово: усі чують змінений голос. Щоб говорити звичайно, вимкніть ефекти великою кнопкою або гарячою клавішею.");
+            ButtonRow(p, "Встановити віртуальний мікрофон", "Програма сама завантажить і встановить безкоштовний VB-Cable", "Встановити", InstallCable, true);
+            ButtonRow(p, "Сайт VB-Audio", "Якщо хочете встановити вручну", "Відкрити сайт", () => OpenUrl("https://vb-audio.com/Cable/"));
+            ButtonRow(p, "Перезапустити звук", "Якщо підключили нові навушники чи мікрофон", "Перезапустити", () => app.RestartAudio(), true);
+        }
+
+        void ComboRow(FlowLayoutPanel p, string title, string desc, Func<List<string>> list, Func<string> get, Action<string> set)
+        {
+            var c = new DarkCombo { Font = fSmall };
+            Action fill = () =>
+            {
+                var items = list();
+                c.Items.Clear();
+                c.Items.Add("За замовчуванням");
+                foreach (var it in items) c.Items.Add(it);
+                int idx = items.IndexOf(get());
+                c.SelectedIndex = idx >= 0 ? idx + 1 : 0;
+            };
+            c.DropDown += (o, e) => { bool l = loading; loading = true; fill(); loading = l; };
+            c.SelectedIndexChanged += (o, e) =>
+            {
+                if (loading) return;
+                set(c.SelectedIndex <= 0 ? "" : c.SelectedItem.ToString());
+                S.Save();
+                app.RestartAudio();
+            };
+            refreshers.Add(fill);
+            Row(p, title, desc, c, 340, 30);
+        }
+
+        // ---------- натисни й говори ----------
+        void BuildPtt()
+        {
+            var p = Page("Налаштування");
+            Section(p, "Натисни й говори");
+            ToggleRow(p, "Увімкнути", "Вас чути, лише поки затиснута клавіша", () => S.PushToTalk, v => { S.PushToTalk = v; app.Changed(); });
+            var kb = new KeyBox { Font = fRow };
+            kb.CaptureChanged += (o, e) => app.SuspendHotkeys(kb.Capturing);
+            kb.KeyChanged += (o, e) => { S.PttKey = kb.Key; app.Changed(); };
+            refreshers.Add(() => kb.Key = S.PttKey);
+            Row(p, "Клавіша", "Можна обрати й бокову кнопку миші", kb, 320, 36);
+            InfoText(p, "Клацніть по полю й натисніть потрібну клавішу або кнопку миші. Backspace прибирає клавішу. " +
+                        "Клавіша працює будь-де, навіть у грі на весь екран.");
+        }
+
+        // ---------- запис ----------
+        void BuildRecord()
+        {
+            var p = Page("Налаштування");
+            Section(p, "Запис голосу");
+            var row = new Panel { Height = Px(96), BackColor = Theme.Card, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
+            recLabel = new Label { Font = fRow, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false };
+            recButton = new DarkButton { Font = fRow, Primary = true, BackColor = Theme.Card };
+            recButton.Click += (o, e) => app.ToggleRecording();
+            row.Controls.AddRange(new Control[] { recLabel, recButton });
+            row.Resize += (o, e) =>
+            {
+                recButton.SetBounds(row.Width - Px(216), (row.Height - Px(40)) / 2, Px(200), Px(40));
+                recLabel.SetBounds(Px(16), Px(10), row.Width - Px(248), row.Height - Px(20));
+            };
+            p.Controls.Add(row);
+            ButtonRow(p, "Папка із записами", null, "Відкрити", () =>
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Тембр — записи");
+                try { Directory.CreateDirectory(dir); Process.Start("explorer.exe", dir); } catch { }
+            });
+            InfoText(p, "Записується те, що чують інші: змінений голос разом зі звуками саундборду. Так зручно перевірити, як ви звучите.");
+        }
+
+        // ---------- гарячі клавіші ----------
+        void BuildHotkeys()
+        {
+            var p = Page("Налаштування");
+            Section(p, "Гарячі клавіші");
+            ToggleRow(p, "Увімкнути гарячі клавіші", "Працюють будь-де, навіть у грі", () => S.Hotkey, v => { S.Hotkey = v; app.Changed(); });
+            ToggleRow(p, "Ctrl + Alt + 1…9 — голоси за номером", "Номер — порядок плитки на головній", () => S.HkVoiceNumbers, v => { S.HkVoiceNumbers = v; app.Changed(); });
+            InfoText(p, "Клацніть по комбінації й натисніть нову, наприклад Ctrl + Shift + F5. Backspace прибирає клавішу, Esc скасовує. " +
+                        "Червоним позначено комбінації, які вже зайняла інша програма.");
+            for (int i = 0; i < App.HotkeyNames.Length; i++)
+            {
+                int idx = i;
+                var box = new HotkeyBox { Font = fRow };
+                box.CaptureChanged += (o, e) => app.SuspendHotkeys(box.Capturing);
+                box.ComboChanged += (o, e) =>
+                {
+                    for (int j = 0; j < App.HotkeyNames.Length; j++)
+                        if (j != idx && box.Combo != 0 && app.GetHotkey(j) == box.Combo) app.SetHotkey(j, 0);
+                    app.SetHotkey(idx, box.Combo);
+                    app.Changed();
+                    Refresh2();
+                };
+                refreshers.Add(() => { box.Combo = app.GetHotkey(idx); box.Busy = app.BusyHotkeys.Contains(idx); box.Invalidate(); });
+                Row(p, App.HotkeyNames[i], null, box, 320, 36);
+            }
+            ButtonRow(p, "Стандартні клавіші", null, "Скинути", () =>
+            {
+                var d = new Settings();
+                for (int i = 0; i < App.HotkeyFields.Length; i++)
+                    app.SetHotkey(i, (int)typeof(Settings).GetField(App.HotkeyFields[i]).GetValue(d));
+                app.Changed();
+                Refresh2();
+            });
+        }
+
+        // ---------- оновлення й система ----------
+        void BuildUpdates()
+        {
+            var p = Page("Налаштування");
+            Section(p, "Оновлення");
+            var row = new Panel { Height = Px(96), BackColor = Theme.Card, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
+            updLabel = new Label { Font = fRow, ForeColor = Theme.Ink, AutoSize = false, BackColor = Theme.Card };
+            updButton = new DarkButton { Font = fRow, Primary = true, BackColor = Theme.Card };
+            updButton.Click += (o, e) => { if (app.UpdateReady) app.InstallUpdate(); else app.CheckUpdates(true); };
+            row.Controls.AddRange(new Control[] { updLabel, updButton });
+            row.Resize += (o, e) =>
+            {
+                updButton.SetBounds(row.Width - Px(200), (row.Height - Px(40)) / 2, Px(184), Px(40));
+                updLabel.SetBounds(Px(16), Px(10), row.Width - Px(232), row.Height - Px(20));
+            };
+            p.Controls.Add(row);
+            ToggleRow(p, "Перевіряти оновлення", "Раз на кілька годин програма звертається до GitHub", () => S.AutoUpdate, v => { S.AutoUpdate = v; S.Save(); });
+            ToggleRow(p, "Встановлювати самостійно", "Нова версія завантажиться й перезапуститься сама", () => S.AutoInstall, v => { S.AutoInstall = v; S.Save(); });
+            Section(p, "Встановлення");
+            ButtonRow(p, "Встановити на комп'ютер", "Ярлики на робочому столі й у «Пуску»", "Встановити", () =>
+            {
+                try
+                {
+                    if (Installer.IsInstalled) { Installer.DesktopShortcut(); Msg("Програму вже встановлено. Ярлик на робочому столі оновлено."); return; }
+                    app.Host.Dispose();
+                    Installer.Install();
+                    app.Exit();
+                }
+                catch (Exception ex) { Msg("Не вдалося встановити: " + ex.Message); app.RestartAudio(); }
+            }, true);
+            ButtonRow(p, "Видалити програму", "Прибирає ярлики, автозапуск, налаштування й саму програму", "Видалити", () =>
+            {
+                if (MessageBox.Show(this, "Видалити «Тембр» з комп'ютера?", "Тембр", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                app.Host.Dispose();
+                Installer.Uninstall();
+                app.Exit();
+            });
+        }
+
+        void UpdateInfo()
+        {
+            if (updLabel == null) return;
+            updLabel.Text = "Встановлена версія " + Updater.VersionText + ". " + app.UpdateState;
+            updButton.Text = app.UpdateReady ? "Оновити зараз" : "Перевірити";
+            updButton.Enabled = !app.UpdateBusy && Updater.Available;
+            updButton.Invalidate();
+        }
+
+        void BuildSystem()
+        {
+            var p = Page("Налаштування");
+            Section(p, "Запуск");
+            ToggleRow(p, "Запускати разом з Windows", "Голос змінюватиметься одразу після входу", () => Settings.Autostart, v => Settings.Autostart = v);
+            ToggleRow(p, "Показувати вікно при запуску", null, () => S.ShowOnStart, v => { S.ShowOnStart = v; S.Save(); });
+            ButtonRow(p, "Ярлик на робочому столі", null, "Створити", () =>
+            {
+                try { Installer.DesktopShortcut(); Msg("Ярлик «Тембр» з'явився на робочому столі."); } catch (Exception ex) { Msg(ex.Message); }
+            });
+            ButtonRow(p, "Папка налаштувань", null, "Відкрити", () =>
+            {
+                try { Directory.CreateDirectory(Settings.FolderPath); Process.Start("explorer.exe", Settings.FolderPath); } catch { }
+            });
+        }
+
+        void BuildAbout()
+        {
+            var p = Page("Про програму");
+            Section(p, "Тембр " + Updater.VersionText);
+            InfoText(p,
+                "Змінювач голосу для ігор і програм: висота й тембр, робот, шепіт, луна, реверберація, рація та інші ефекти, " +
+                "власні голоси, саундборд, запис, «натисни й говори» й гарячі клавіші.\n\n" +
+                "Безпека:\n" +
+                "• звук обробляється лише на вашому комп'ютері й нікуди не надсилається;\n" +
+                "• в інтернет програма звертається лише до github.com, щоб перевірити оновлення (можна вимкнути);\n" +
+                "• права адміністратора не потрібні; налаштування лежать у папці %AppData%\\Tembr;\n" +
+                "• відкритий код, файл зібрано автоматично на GitHub.\n\n" +
+                "Будь ласка, не використовуйте зміну голосу, щоб видавати себе за інших людей чи когось обманювати.");
+            ButtonRow(p, "Вийти з програми", "Голос стане звичайним", "Вийти", () => app.Exit());
+        }
+
+        // ---------- діалоги ----------
+        void Msg(string text) { MessageBox.Show(this, text, "Тембр", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+
+        string Prompt(string title, string value)
+        {
+            using (var f = new Form
+            {
+                Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, BackColor = Theme.Side, ForeColor = Theme.Ink,
+                AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(Px(420), Px(150)), Font = fRow
+            })
+            {
+                var l = new Label { Text = title, Location = new Point(Px(16), Px(14)), AutoSize = true, BackColor = Theme.Side };
+                var tb = new TextBox { Text = value, Location = new Point(Px(16), Px(44)), Width = Px(388), BackColor = Theme.Bg, ForeColor = Theme.Ink, BorderStyle = BorderStyle.FixedSingle };
+                var ok = new Button { Text = "Зберегти", DialogResult = DialogResult.OK, Location = new Point(Px(196), Px(96)), Size = new Size(Px(100), Px(36)), FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Color.White };
+                var cancel = new Button { Text = "Скасувати", DialogResult = DialogResult.Cancel, Location = new Point(Px(304), Px(96)), Size = new Size(Px(100), Px(36)), FlatStyle = FlatStyle.Flat, BackColor = Theme.Card, ForeColor = Theme.Ink };
+                f.Controls.AddRange(new Control[] { l, tb, ok, cancel });
+                f.AcceptButton = ok; f.CancelButton = cancel;
+                try { int on = 1; Native.DwmSetWindowAttribute(f.Handle, 20, ref on, 4); } catch { }
+                if (f.ShowDialog(this) != DialogResult.OK) return null;
+                string s = tb.Text.Trim();
+                return s.Length == 0 ? null : s;
+            }
+        }
+    }
+}
