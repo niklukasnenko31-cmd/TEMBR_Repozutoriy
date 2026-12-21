@@ -104,11 +104,11 @@ namespace Tembr
         public static List<Voice> BuiltIns() => new List<Voice>
         {
             B("Люди", "mic", "Чистий мікрофон", v => { }),
-            B("Глибокі", "deep", "Глибокий", v => { v.Pitch = -4; v.Formant = -3; v.Bass = 3; }),
+            B("Глибокі", "deep", "Глибокий", v => { v.Pitch = -4; v.Formant = -2; v.Bass = 3; }),
             B("Люди", "announcer", "Диктор", v => { v.Pitch = -2; v.Formant = -1; v.Bass = 4; v.Treble = 2; v.Reverb = 0.12f; v.Room = 0.4f; }),
             B("Люди", "old", "Дідусь", v => { v.Pitch = -2; v.Formant = -1; v.Tremolo = 0.18f; v.HighCut = 5000; }),
             B("Високі", "up", "Вищий", v => { v.Pitch = 4; v.Formant = 3; }),
-            B("Глибокі", "down", "Нижчий", v => { v.Pitch = -5; v.Formant = -4; }),
+            B("Глибокі", "down", "Нижчий", v => { v.Pitch = -5; v.Formant = -2.5f; }),
             B("Високі", "baby", "Дитячий", v => { v.Pitch = 6; v.Formant = 5; v.Treble = 2; }),
             B("Високі", "chipmunk", "Бурундук", v => { v.Pitch = 11; v.Formant = 8; }),
             B("Високі", "elf", "Ельф", v => { v.Pitch = 5; v.Formant = 6; v.Chorus = 0.35f; v.Reverb = 0.15f; }),
@@ -178,6 +178,128 @@ namespace Tembr
             z1 = b1 * x - a1 * y + z2;
             z2 = b2 * x - a2 * y;
             return y;
+        }
+    }
+
+    /// <summary>
+    /// Природна зміна висоти голосу (TD-PSOLA): голос ріжеться на окремі періоди коливань зв'язок,
+    /// і вони накладаються ближче чи далі один від одного. Звучить як справжній нижчий чи вищий голос,
+    /// без «металевого» відтінку фазового вокодера. Тембр (форманти) змінюється розтягуванням самих шматочків.
+    /// </summary>
+    class Psola
+    {
+        const int N = 1 << 15, Mask = N - 1;
+        public readonly int HMax, Delay;
+        readonly float[] buf = new float[N], acc = new float[N], ws = new float[N];
+        readonly float[] dec = new float[512], dif = new float[200], cmn = new float[200];
+        long inPos, lastEst = -100000;
+        double nextMark, ts, T = 240;
+        bool voiced, prevVoiced;
+        readonly double[] mPos = new double[64], mT = new double[64];
+        readonly bool[] mV = new bool[64];
+        int mHead, mCount;
+        public float Alpha = 1, Beta = 1;
+
+        public Psola(int hmax) { HMax = hmax; Delay = 2 * hmax + 6; }
+
+        public void Process(float[] x, int n)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                buf[inPos & Mask] = x[i];
+                inPos++;
+                if (inPos - lastEst >= 240) { lastEst = inPos; Detect(inPos - 1024); }
+                Synth();
+                long t = inPos - Delay;
+                if (t >= 0)
+                {
+                    int k = (int)(t & Mask);
+                    float w = ws[k];
+                    x[i] = w > 1e-3f ? acc[k] / w : acc[k] * 1000f;
+                    acc[k] = 0; ws[k] = 0;
+                }
+                else x[i] = 0;
+            }
+        }
+
+        /// <summary>Висота основного тону (алгоритм YIN на звуці, проріджену в 4 рази).</summary>
+        void Detect(long center)
+        {
+            long st = center - 1024;
+            double energy = 0;
+            for (int i = 0; i < 512; i++)
+            {
+                long p = st + i * 4;
+                float v = (buf[p & Mask] + buf[(p + 1) & Mask] + buf[(p + 2) & Mask] + buf[(p + 3) & Mask]) * 0.25f;
+                dec[i] = v; energy += v * v;
+            }
+            energy = Math.Sqrt(energy / 512);
+            const int tmin = 28, tmax = 184, w = 512 - tmax;
+            for (int t = 1; t <= tmax; t++)
+            {
+                float s = 0;
+                for (int i = 0; i < w; i++) { float d = dec[i] - dec[i + t]; s += d * d; }
+                dif[t] = s;
+            }
+            float run = 0;
+            for (int t = 1; t <= tmax; t++) { run += dif[t]; cmn[t] = run > 1e-12f ? dif[t] * t / run : 1; }
+            int best = -1;
+            if (energy > 1e-3)
+                for (int t = tmin; t < tmax; t++)
+                    if (cmn[t] < 0.2f)
+                    {
+                        while (t + 1 < tmax && cmn[t + 1] < cmn[t]) t++;
+                        best = t; break;
+                    }
+            prevVoiced = voiced;
+            voiced = best > 0;
+            if (!voiced) return;
+            float a = cmn[best - 1], b = cmn[best], c = cmn[best + 1], den = a - 2 * b + c;
+            double est = (best + (Math.Abs(den) > 1e-12f ? 0.5 * (a - c) / den : 0)) * 4;
+            T = prevVoiced ? 0.5 * est + 0.5 * T : est;
+        }
+
+        void Synth()
+        {
+            long limit = inPos - HMax - 2;          // далі вхідного звуку ще немає
+            while (nextMark <= limit)
+            {
+                int k = (mHead + mCount) % 64;
+                if (mCount == 64) { mHead = (mHead + 1) % 64; mCount--; k = (mHead + mCount) % 64; }
+                mPos[k] = nextMark; mT[k] = T; mV[k] = voiced; mCount++;
+                nextMark += voiced ? T : 240;
+            }
+            while (ts <= limit && mCount > 0)
+            {
+                // найближча позначка періоду у вхідному звуці
+                int bi = mHead; double bd = double.MaxValue;
+                for (int j = 0; j < mCount; j++)
+                {
+                    int k = (mHead + j) % 64;
+                    double d = Math.Abs(mPos[k] - ts);
+                    if (d < bd) { bd = d; bi = k; }
+                }
+                double ta = mPos[bi], tp = mT[bi], step, h;
+                if (mV[bi]) { step = tp / Alpha; h = Math.Max(step, tp); }
+                else { step = 240; h = 240; }           // шиплячі й тиша: без зміни висоти
+                double hout = Math.Min(HMax, h);
+                if (hout * Beta > HMax) hout = HMax / Beta;
+                int hi = (int)hout;
+                long center = (long)Math.Round(ts);
+                for (int j = -hi; j <= hi; j++)
+                {
+                    double cw = Math.Cos(Math.PI * j / (2 * hout));
+                    float w = (float)(cw * cw);
+                    double src = ta + j * (double)Beta;
+                    long i0 = (long)Math.Floor(src);
+                    float fr = (float)(src - i0);
+                    float a = buf[i0 & Mask], b = buf[(i0 + 1) & Mask];
+                    int k = (int)((center + j) & Mask);
+                    acc[k] += (a + (b - a) * fr) * w;
+                    ws[k] += w;
+                }
+                ts += step;
+            }
         }
     }
 
@@ -421,6 +543,8 @@ namespace Tembr
         readonly object gate = new object();
         Spectral spec;
         int specSize;
+        Psola psola;
+        bool psolaOn;
         readonly Biquad hp = new Biquad(), lp = new Biquad(), ls = new Biquad(), hs = new Biquad(), hp2 = new Biquad(), dc = new Biquad();
         readonly Delay chorus = new Delay(SR / 10), echo = new Delay(SR * 2);
         readonly Reverb reverb = new Reverb(SR);
@@ -449,6 +573,10 @@ namespace Tembr
             spec.Pitch = (float)Math.Pow(2, V.Pitch / 12.0);
             spec.Formant = (float)Math.Pow(2, V.Formant / 12.0);
             spec.Robot = V.Robot > 0.5f;
+            int hmax = LowLatency ? 512 : 768;
+            if (psola == null || psola.HMax != hmax) psola = new Psola(hmax);
+            psola.Alpha = spec.Pitch;
+            psola.Beta = spec.Formant;
             spec.Whisper = V.Whisper > 0.5f;
             hp.Set("hp", V.LowCut, SR);
             lp.Set("lp", V.HighCut, SR);
@@ -495,12 +623,24 @@ namespace Tembr
             var v = V;
             bool fx = Enabled;
             spec.Denoise = Denoise;
-            bool needSpec = Denoise > 0 || (fx && (Math.Abs(v.Pitch) > 0.01f || Math.Abs(v.Formant) > 0.01f || v.Robot > 0.5f || v.Whisper > 0.5f));
+            bool shift = Math.Abs(v.Pitch) > 0.01f || Math.Abs(v.Formant) > 0.01f;
+            bool special = v.Robot > 0.5f || v.Whisper > 0.5f;
+            // звичайна зміна висоти й тембру — природним PSOLA; робот і шепіт — спектрально
+            bool usePsola = fx && shift && !special;
+            bool needSpec = Denoise > 0 || (fx && special);
             if (needSpec)
             {
-                if (!fx) { spec.Pitch = 1; spec.Formant = 1; spec.Robot = false; spec.Whisper = false; version = -1; }
+                if (!fx || usePsola) { spec.Pitch = 1; spec.Formant = 1; }
+                else { spec.Pitch = psola.Alpha; spec.Formant = psola.Beta; }
+                if (!fx) { spec.Robot = false; spec.Whisper = false; version = -1; }
                 spec.Process(x, n);
             }
+            if (usePsola)
+            {
+                if (!psolaOn) { psola = new Psola(psola.HMax) { Alpha = psola.Alpha, Beta = psola.Beta }; psolaOn = true; }   // без залишків старого звуку
+                psola.Process(x, n);
+            }
+            else psolaOn = false;
 
             if (fx)
             {
