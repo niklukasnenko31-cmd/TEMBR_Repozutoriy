@@ -232,9 +232,21 @@ namespace Tembr
         public bool Selected, Favorite;
         public string Badge = "";
         bool hover;
+        float grow;           // 0…1: наскільки аватарка збільшена під курсором
+        Timer anim;
         public AvatarTile() { BackColor = Theme.Bg; }
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        void AnimateTo(float to)
+        {
+            float from = grow;
+            anim?.Stop();
+            anim = Anim.Run(140, k => { grow = from + (to - from) * k; Invalidate(); });
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; AnimateTo(1); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; AnimateTo(0); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { grow = -0.6f; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { AnimateTo(hover ? 1 : 0); base.OnMouseUp(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -243,7 +255,8 @@ namespace Tembr
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float d = Width * 0.7f;
             var r = new RectangleF((Width - d) / 2, Width * 0.1f, d, d);
-            if (hover && !Selected) r.Inflate(2, 2);
+            float inf = Width * 0.03f * grow;
+            r.Inflate(inf, inf);
             Avatars.Draw(g, V, r, Selected);
             if (Favorite)
                 using (var b = new SolidBrush(Theme.Accent2))
@@ -326,7 +339,7 @@ namespace Tembr
         public Func<float> Level = () => 0;
         public Action FxClick, MicClick, HearClick;
         RectangleF fx, mic, hear;
-        int hot = -1;
+        int hot = -1, pressed = -1;
         readonly ToolTip tip = new ToolTip();
 
         public DockBar() { Cursor = Cursors.Default; }
@@ -370,6 +383,11 @@ namespace Tembr
 
         protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
 
+        protected override void OnMouseDown(MouseEventArgs e) { pressed = Hit(e.Location); Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressed = -1; Invalidate(); base.OnMouseUp(e); }
+
+        static RectangleF Press(RectangleF r, bool on) => on ? RectangleF.Inflate(r, -r.Width * 0.05f, -r.Height * 0.05f) : r;
+
         protected override void OnMouseClick(MouseEventArgs e)
         {
             int h = Hit(e.Location);
@@ -388,8 +406,9 @@ namespace Tembr
             using (var p = Theme.Round(new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f), Height * 0.32f))
                 g.DrawPath(pen, p);
 
-            Small(g, fx, Ico.Power, FxOn(), hot == 0);
-            Small(g, hear, Ico.Headphones, Hearing(), hot == 2);
+            Small(g, Press(fx, pressed == 0), Ico.Power, FxOn(), hot == 0);
+            Small(g, Press(hear, pressed == 2), Ico.Headphones, Hearing(), hot == 2);
+            var mic = Press(this.mic, pressed == 1);
 
             bool muted = MicMuted();
             float lv = Math.Min(1, Level() * 3f);
@@ -556,8 +575,14 @@ namespace Tembr
         public Action ResetClick, RecordClick;
         RectangleF reset, rec, sliders;
         int hot = -1;
-        float t;
+        float t, pop = 1;
         readonly Timer anim = new Timer { Interval = 50 };
+
+        /// <summary>Аватарка «вистрибує», коли обрано інший голос.</summary>
+        public void Pop()
+        {
+            Anim.Run(320, k => { pop = 0.8f + 0.2f * k; Invalidate(); }, null, true);
+        }
         readonly ToolTip tip = new ToolTip();
 
         public VoiceCard()
@@ -654,6 +679,7 @@ namespace Tembr
             // аватарка, що заходить на банер
             float d = Height * 0.42f;
             var av = new RectangleF(16, bannerH - d * 0.55f, d, d);
+            if (Math.Abs(pop - 1) > 0.001f) { float dd = d * (pop - 1) / 2; av.Inflate(dd, dd); }
             using (var b = new SolidBrush(BackColor)) g.FillEllipse(b, RectangleF.Inflate(av, 5, 5));
             Avatars.Draw(g, v, av, Glow());
             // кнопка «скинути» на аватарці

@@ -51,6 +51,8 @@ namespace Tembr
     class Toggle : DarkControl
     {
         bool on;
+        float pos;            // 0 — вимкнено, 1 — увімкнено; рухається плавно
+        Timer anim;
         public event EventHandler CheckedChanged;
 
         public bool Checked
@@ -60,23 +62,30 @@ namespace Tembr
             {
                 if (on == value) return;
                 on = value;
-                Invalidate();
+                float from = pos, to = on ? 1 : 0;
+                anim?.Stop();
+                if (!IsHandleCreated || !Visible) { pos = to; Invalidate(); }
+                else anim = Anim.Run(160, k => { pos = from + (to - from) * k; Invalidate(); });
                 var h = CheckedChanged; if (h != null) h(this, EventArgs.Empty);
             }
         }
 
         protected override void OnClick(EventArgs e) { Checked = !Checked; base.OnClick(e); }
 
+        static Color Mix(Color a, Color b, float t) =>
+            Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(BackColor);
+            if (anim == null || !anim.Enabled) pos = on ? 1 : 0;
             float h = Height - 2, w = Width - 2;
             using (var p = Theme.Round(new RectangleF(1, 1, w, h), h / 2))
-            using (var b = new SolidBrush(on ? Theme.Accent : Theme.Line))
+            using (var b = new SolidBrush(Mix(Theme.Line, Theme.Accent, pos)))
                 g.FillPath(b, p);
-            float d = h - 6, x = on ? w - d - 2 : 4;
+            float d = h - 6, x = 4 + (w - d - 6) * pos;
             using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, x, 4, d, d);
         }
     }
