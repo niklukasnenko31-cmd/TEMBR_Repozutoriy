@@ -380,7 +380,7 @@ namespace Tembr
         }
     }
 
-    enum Ico { Home, Snow, Wind, Drift, Mouse, Decor, System, Update, Info, Power, Close, Minimize, Keyboard, Maximize, Restore, Mic, Voice, Sliders, Speaker, Record, Headphones, Clean }
+    enum Ico { Home, Snow, Wind, Drift, Mouse, Decor, System, Update, Info, Power, Close, Minimize, Keyboard, Maximize, Restore, Mic, Voice, Sliders, Speaker, Record, Headphones, Clean, Code }
 
     /// <summary>Прості векторні значки, намальовані лініями.</summary>
     static class Icons
@@ -508,6 +508,11 @@ namespace Tembr
                     case Ico.Clean:
                         g.DrawLine(p, x + s * .2f, y + s * .8f, x + s * .62f, y + s * .2f);
                         g.DrawLines(p, new[] { new PointF(x + s * .5f, y + s * .5f), new PointF(x + s * .85f, y + s * .62f), new PointF(x + s * .7f, y + s * .9f), new PointF(x + s * .3f, y + s * .78f) });
+                        break;
+                    case Ico.Code:
+                        g.DrawLines(p, new[] { new PointF(x + s * .32f, y + s * .25f), new PointF(x + s * .1f, cy), new PointF(x + s * .32f, y + s * .75f) });
+                        g.DrawLines(p, new[] { new PointF(x + s * .68f, y + s * .25f), new PointF(x + s * .9f, cy), new PointF(x + s * .68f, y + s * .75f) });
+                        g.DrawLine(p, x + s * .58f, y + s * .18f, x + s * .42f, y + s * .82f);
                         break;
                     case Ico.Minimize:
                         g.DrawLine(p, x + s * .25f, cy, x + s * .75f, cy);

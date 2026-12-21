@@ -205,7 +205,18 @@ namespace Tembr
             try { if (File.Exists(DesktopLnk)) File.Delete(DesktopLnk); } catch { }
             try { if (File.Exists(StartLnk)) File.Delete(StartLnk); } catch { }
             Settings.Autostart = false;
-            try { if (Directory.Exists(Settings.FolderPath)) Directory.Delete(Settings.FolderPath, true); } catch { }
+            // налаштування прибираємо, але ключ власника й список виданих ключів лишаємо: їх не відновити
+            try
+            {
+                if (Directory.Exists(Settings.FolderPath))
+                    foreach (var f in Directory.GetFiles(Settings.FolderPath))
+                    {
+                        string n = Path.GetFileName(f);
+                        if (n == "owner-private.key" || n == "issued-keys.txt") continue;
+                        File.Delete(f);
+                    }
+            }
+            catch { }
             if (IsInstalled)
             {
                 // Видалити власну папку можна лише після виходу, тому це зробить командний рядок через 2 секунди

@@ -29,6 +29,9 @@ namespace Tembr
         readonly TextBox search;
         readonly Meter meterIn, meterOut;
         TitleButton bMax;
+        RailButton devRail;
+        Label licStatus, devInfo;
+        TextBox licBox;
         Label updLabel; DarkButton updButton;
         Label recLabel; DarkButton recButton;
         Label voiceTitle, bannerText;
@@ -138,6 +141,8 @@ namespace Tembr
             BuildRecord();
             BuildUpdates();
             BuildSystem();
+            BuildLicense();
+            BuildDev();
             BuildAbout();
 
             FillGrid();
@@ -227,6 +232,10 @@ namespace Tembr
                 rail.Controls.Add(b); rails.Add(b);
                 y += Px(60);
             }
+            devRail = new RailButton { Icon = Ico.Code, Text = "Розробка", BackColor = Theme.Side, Bounds = new Rectangle(0, y, Px(72), Px(56)), Visible = License.IsDev };
+            tips.SetToolTip(devRail, "Розробка й діагностика");
+            devRail.Click += (o, e) => ShowPage("Розробка");
+            rail.Controls.Add(devRail); rails.Add(devRail);
             var about = new RailButton { Icon = Ico.Info, Text = "Про програму", BackColor = Theme.Side, Size = new Size(Px(72), Px(56)), Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
             tips.SetToolTip(about, "Про програму");
             about.Click += (o, e) => ShowPage("Про програму");
@@ -416,6 +425,120 @@ namespace Tembr
                 recButton.Text = app.Host.Recording ? "Зупинити запис" : "Почати запис";
                 recButton.Invalidate();
             }
+        }
+
+        // ---------- ключі доступу ----------
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.Shift | Keys.Alt | Keys.K))
+            {
+                using (var d = new OwnerDialog(fRow, k)) d.ShowDialog(this);
+                License.Load(S.LicenseKey);
+                UpdateLicenseUi();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        void BuildLicense()
+        {
+            var p = Page("Налаштування");
+            Section(p, "Ключ доступу");
+            var row = new Panel { Height = Px(118), BackColor = Theme.Card, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
+            var t = new Label { Text = "Ключ розробника, тестера або Pro", Font = fRow, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false };
+            licBox = new TextBox { BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Bg, ForeColor = Theme.Ink, Font = fSmall };
+            var act = new DarkButton { Text = "Активувати", Primary = true, Font = fSmall, BackColor = Theme.Card };
+            var del = new DarkButton { Text = "Прибрати", Font = fSmall, BackColor = Theme.Card };
+            licStatus = new Label { Font = fSmall, ForeColor = Theme.Mute, BackColor = Theme.Card, AutoSize = false };
+            row.Controls.AddRange(new Control[] { t, licBox, act, del, licStatus });
+            row.Resize += (o, e) =>
+            {
+                t.SetBounds(Px(16), Px(12), row.Width - Px(32), Px(24));
+                del.SetBounds(row.Width - Px(116), Px(42), Px(100), Px(32));
+                act.SetBounds(del.Left - Px(130), Px(42), Px(122), Px(32));
+                licBox.SetBounds(Px(16), Px(46), act.Left - Px(28), Px(26));
+                licStatus.SetBounds(Px(16), Px(82), row.Width - Px(32), Px(26));
+            };
+            act.Click += (o, e) =>
+            {
+                string err;
+                var info = License.Verify(licBox.Text, out err);
+                if (info == null) { licStatus.ForeColor = Color.FromArgb(255, 130, 130); licStatus.Text = "Не вдалося: " + err + "."; return; }
+                S.LicenseKey = licBox.Text.Trim(); S.Save();
+                License.Load(S.LicenseKey);
+                UpdateLicenseUi();
+            };
+            del.Click += (o, e) => { S.LicenseKey = ""; S.Save(); licBox.Text = ""; License.Load(""); UpdateLicenseUi(); };
+            p.Controls.Add(row);
+            UpdateLicenseUi();
+        }
+
+        void UpdateLicenseUi()
+        {
+            if (licStatus == null) return;
+            var c = License.Current;
+            licBox.Text = S.LicenseKey;
+            if (c != null)
+            {
+                licStatus.ForeColor = Color.FromArgb(94, 234, 212);
+                licStatus.Text = "Активовано: " + c.RoleText + " · " + c.Name + (c.Expires.HasValue ? " · до " + c.Expires.Value.ToString("dd.MM.yyyy") : "");
+            }
+            else
+            {
+                licStatus.ForeColor = License.Error.Length > 0 ? Color.FromArgb(255, 130, 130) : Theme.Mute;
+                licStatus.Text = License.Error.Length > 0 ? "Ключ не діє: " + License.Error + "." : "Ключ не введено.";
+            }
+            if (devRail != null) devRail.Visible = License.IsDev;
+            if (!License.IsDev && currentPage == "Розробка") ShowPage("Голоси");
+        }
+
+        // ---------- розробка ----------
+        void BuildDev()
+        {
+            var p = Page("Розробка");
+            Section(p, "Розробка й діагностика");
+            devInfo = new Label
+            {
+                Font = new Font("Consolas", 9.5f), ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false,
+                Padding = new Padding(Px(16), Px(12), Px(16), Px(12)), Margin = new Padding(Px(12), Px(3), Px(12), Px(3)), Height = Px(330)
+            };
+            p.Controls.Add(devInfo);
+            ButtonRow(p, "Оновити діагностику", null, "Оновити", () => devInfo.Text = Diagnostics());
+            ButtonRow(p, "Звіт для розробників", "Копіює діагностику, щоб надіслати в чат команди", "Копіювати", () =>
+            {
+                try { Clipboard.SetText(Diagnostics()); Msg("Звіт скопійовано. Вставте його в повідомлення розробникам."); } catch { }
+            }, true);
+            ButtonRow(p, "Перезапустити звук", null, "Перезапустити", () => { app.RestartAudio(); devInfo.Text = Diagnostics(); });
+            ButtonRow(p, "Папка налаштувань і логів", null, "Відкрити", () =>
+            {
+                try { Directory.CreateDirectory(Settings.FolderPath); Process.Start("explorer.exe", Settings.FolderPath); } catch { }
+            });
+            InfoText(p, "Розділ видно лише з ключем розробника чи тестера. Знайшли помилку — скопіюйте звіт, опишіть, що робили, і надішліть разом зі скриншотом.");
+            p.VisibleChanged += (o, e) => { if (p.Visible) devInfo.Text = Diagnostics(); };
+        }
+
+        string Diagnostics()
+        {
+            var h = app.Host; var e = h.E; var v = app.Working;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("Тембр " + Updater.VersionText + "   репозиторій: " + (Updater.Repo.Length > 0 ? Updater.Repo : "—"));
+            sb.AppendLine("Windows: " + Environment.OSVersion.VersionString + (Environment.Is64BitOperatingSystem ? " x64" : " x86") + "   .NET " + Environment.Version);
+            sb.AppendLine("Ключ: " + (License.Current != null ? License.Current.RoleText + " · " + License.Current.Name : "немає"));
+            sb.AppendLine();
+            sb.AppendLine("Звук: " + (h.Running ? "працює" : "зупинено") + (h.Error.Length > 0 ? "   помилка: " + h.Error : ""));
+            sb.AppendLine("Мікрофон: " + h.InputName);
+            sb.AppendLine("Вихід:    " + (h.OutputName.Length > 0 ? h.OutputName : "—") + (h.CableFound ? "   (віртуальний кабель)" : "   (кабель не знайдено)"));
+            sb.AppendLine("Навушники: " + (S.Monitor ? h.MonitorName : "вимкнено"));
+            sb.AppendLine("Частота " + Engine.SR + " Гц, блок " + AudioHost.Block + " семплів, низька затримка: " + (S.LowLatency ? "так" : "ні"));
+            sb.AppendLine("Рівень: вхід " + e.InLevel.ToString("0.000") + ", вихід " + e.OutLevel.ToString("0.000") + (e.Muted ? "   мікрофон вимкнено" : ""));
+            sb.AppendLine();
+            sb.AppendLine("Голос: " + app.Selected.Name + (S.On ? "" : "   (ефекти вимкнено)"));
+            sb.AppendLine("  " + v.Serialize());
+            sb.AppendLine("Голосів: " + app.Voices.Count + ", звуків: " + app.Sounds.Count + ", зайнятих клавіш: " + app.BusyHotkeys.Count);
+            sb.AppendLine();
+            sb.AppendLine("Усі мікрофони: " + string.Join("; ", Devices.Inputs()));
+            sb.AppendLine("Усі виходи: " + string.Join("; ", Devices.Outputs()));
+            return sb.ToString();
         }
 
         public void InstallCable()

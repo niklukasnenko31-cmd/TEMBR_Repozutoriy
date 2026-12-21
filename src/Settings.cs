@@ -18,7 +18,8 @@ namespace Tembr
         public string OutputDevice = "";       // віртуальний кабель
         public string MonitorDevice = "";
         public bool Monitor = false;
-        public bool CableAsked = false;        // уже пропонували встановити VB-Cable           // чути себе в навушниках
+        public bool CableAsked = false;
+        public string LicenseKey = "";       // ключ доступу (розробник, тестер, Pro)        // уже пропонували встановити VB-Cable           // чути себе в навушниках
         // Чистий звук
         public int InGain = 100, OutGain = 100;
         public int GateDb = -60;               // −60 — вимкнено

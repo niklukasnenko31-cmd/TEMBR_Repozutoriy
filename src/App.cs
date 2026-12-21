@@ -29,6 +29,7 @@ namespace Tembr
         public App(bool trayOnly, bool updated, bool installed, EventWaitHandle showSignal)
         {
             S = Settings.Load();
+            License.Load(S.LicenseKey);
             Voices.AddRange(Voice.BuiltIns());
             Voices.AddRange(Settings.LoadVoices());
             Sounds = Settings.LoadSounds();
