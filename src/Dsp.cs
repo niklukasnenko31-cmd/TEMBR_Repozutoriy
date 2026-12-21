@@ -37,12 +37,14 @@ namespace Tembr
         public float HarmMix = 0.5f; // гучність другого голосу 0…1
         public float Crush;        // «8-біт» 0…1
         public float Wah;          // вау-фільтр 0…1
+        public float Target;       // бажана висота голосу, Гц (0 — вимк.): працює однаково для будь-якого вхідного голосу
+        public float Breath;       // «подих» у голосі 0…1 (жіночі й літні голоси)
         public bool Pro;           // голос доступний у Pro
 
         static readonly string[] Keys =
             { "Pitch", "Formant", "Robot", "Whisper", "Ring", "Distort", "Chorus", "Flanger", "Tremolo", "Echo", "EchoMs",
               "EchoFb", "Reverb", "Room", "LowCut", "HighCut", "Bass", "Treble", "Hiss",
-              "Vibrato", "VibRate", "Tune", "Harmony", "HarmMix", "Crush", "Wah" };
+              "Vibrato", "VibRate", "Tune", "Harmony", "HarmMix", "Crush", "Wah", "Target", "Breath" };
 
         public Voice Clone() { var v = (Voice)MemberwiseClone(); v.Builtin = false; return v; }
 
@@ -125,7 +127,7 @@ namespace Tembr
             B("Люди", "old", "Дідусь", v => { v.Pitch = -2; v.Formant = -1; v.Tremolo = 0.18f; v.HighCut = 5000; }),
             B("Високі", "up", "Вищий", v => { v.Pitch = 4; v.Formant = 3; }),
             B("Глибокі", "down", "Нижчий", v => { v.Pitch = -5; v.Formant = -2.5f; }),
-            B("Високі", "baby", "Дитячий", v => { v.Pitch = 6; v.Formant = 5; v.Treble = 2; }),
+            B("Високі", "baby", "Дитячий", v => { v.Target = 290; v.Formant = 5; v.Treble = 2; }),
             B("Високі", "chipmunk", "Бурундук", v => { v.Pitch = 11; v.Formant = 8; }),
             B("Високі", "elf", "Ельф", v => { v.Pitch = 5; v.Formant = 6; v.Chorus = 0.35f; v.Reverb = 0.15f; }),
             B("Глибокі", "giant", "Велетень", v => { v.Pitch = -8; v.Formant = -6; v.Reverb = 0.25f; v.Room = 0.8f; v.Bass = 4; }),
@@ -153,15 +155,16 @@ namespace Tembr
             // ---------- Pro ----------
             P("Люди", "studio", "Студійний мікрофон", v => { v.Bass = 4; v.Treble = 4; v.LowCut = 70; v.Reverb = 0.04f; v.Room = 0.3f; }),
             P("Люди", "book", "Оповідач", v => { v.Pitch = -3; v.Formant = -1; v.Bass = 5; v.Treble = 2; v.Reverb = 0.15f; v.Room = 0.5f; }),
-            P("Люди", "film", "Голос трейлера", v => { v.Pitch = -5; v.Formant = -2; v.Bass = 6; v.Distort = 0.08f; v.Reverb = 0.3f; v.Room = 0.85f; }),
-            P("Люди", "granny", "Бабуся", v => { v.Pitch = 3; v.Formant = 2; v.Tremolo = 0.2f; v.Vibrato = 0.25f; v.VibRate = 6; v.HighCut = 6000; }),
+            P("Люди", "film", "Голос трейлера", v => { v.Target = 80; v.Formant = -2; v.Bass = 6; v.Distort = 0.08f; v.Reverb = 0.3f; v.Room = 0.85f; }),
+            P("Люди", "granny", "Бабуся", v => { v.Target = 205; v.Formant = 2; v.Vibrato = 0.35f; v.VibRate = 6.5f; v.Tremolo = 0.12f; v.Breath = 0.35f; v.LowCut = 120; v.HighCut = 6500; }),
             P("Люди", "teen", "Підліток", v => { v.Pitch = 2; v.Formant = 1.5f; }),
-            P("Люди", "girl", "Дівчина", v => { v.Pitch = 5; v.Formant = 3; v.Treble = 2; }),
-            P("Люди", "guy", "Хлопець", v => { v.Pitch = -5; v.Formant = -3; v.Bass = 2; }),
-            P("Люди", "muscle", "Альфа", v => { v.Pitch = -4; v.Formant = -2.5f; v.Bass = 6; v.Distort = 0.05f; }),
-            P("Високі", "anime", "Аніме-дівчина", v => { v.Pitch = 7; v.Formant = 4; v.Treble = 3; v.Chorus = 0.1f; }),
+            P("Люди", "girl", "Дівчина", v => { v.Target = 220; v.Formant = 3.2f; v.LowCut = 130; v.Treble = 2; v.Breath = 0.25f; }),
+            P("Люди", "woman", "Жінка", v => { v.Target = 195; v.Formant = 2.5f; v.LowCut = 110; v.Treble = 1.5f; v.Breath = 0.2f; }),
+            P("Люди", "guy", "Хлопець", v => { v.Target = 115; v.Formant = -3; v.Bass = 2; }),
+            P("Люди", "muscle", "Альфа", v => { v.Target = 90; v.Formant = -2.5f; v.Bass = 6; v.Distort = 0.05f; }),
+            P("Високі", "anime", "Аніме-дівчина", v => { v.Target = 290; v.Formant = 4.5f; v.Treble = 3; v.Breath = 0.15f; }),
             P("Люди", "hero", "Аніме-герой", v => { v.Pitch = 3; v.Formant = 1; v.Treble = 2; v.Reverb = 0.1f; }),
-            P("Високі", "pacifier", "Немовля", v => { v.Pitch = 10; v.Formant = 7; v.Treble = 2; v.Vibrato = 0.3f; v.VibRate = 7; }),
+            P("Високі", "pacifier", "Немовля", v => { v.Target = 400; v.Formant = 7; v.Treble = 2; v.Vibrato = 0.3f; v.VibRate = 7; }),
             P("Високі", "balloon", "Гелій", v => { v.Pitch = 2; v.Formant = 7; }),
             P("Високі", "mouse", "Мишеня", v => { v.Pitch = 12; v.Formant = 9; }),
             P("Високі", "fairy", "Фея", v => { v.Pitch = 6; v.Formant = 5; v.Chorus = 0.4f; v.Reverb = 0.3f; v.Echo = 0.15f; }),
@@ -284,6 +287,11 @@ namespace Tembr
         int mHead, mCount;
         public float Alpha = 1, Beta = 1;
         public float VibDepth, VibRate = 5.5f, Tune;   // вібрато (півтони, Гц) і автотюн (0…1)
+        public float TargetHz;                          // бажана середня висота голосу, Гц (0 — вимк.)
+        double logAvg; int nAvg;                        // середня висота вхідного голосу (логарифм)
+
+        /// <summary>Переносить уже виміряну середню висоту голосу з попереднього обробника.</summary>
+        public void InheritAverage(Psola o) { if (o != null) { logAvg = o.logAvg; nAvg = o.nAvg; } }
 
         public Psola(int hmax)
         {
@@ -356,6 +364,12 @@ namespace Tembr
             float a = cmn[best - 1], b = cmn[best], c = cmn[best + 1], den = a - 2 * b + c;
             double est = (best + (Math.Abs(den) > 1e-12f ? 0.5 * (a - c) / den : 0)) * 4;
             T = prevVoiced ? 0.5 * est + 0.5 * T : est;
+            // середня висота голосу: спершу просте середнє, далі повільно, без «стрибків» через октаву
+            double lf = Math.Log(48000 / est);
+            if (nAvg == 0) logAvg = lf;
+            else if (nAvg < 200) logAvg += (lf - logAvg) / (nAvg + 1);
+            else if (Math.Abs(lf - logAvg) < 0.5) logAvg += (lf - logAvg) * 0.005;
+            nAvg++;
         }
 
         void Synth()
@@ -383,6 +397,8 @@ namespace Tembr
                 if (mV[bi])
                 {
                     double a = Alpha;
+                    // бажана висота: зсув рахуємо від вашої середньої висоти, тож інтонація лишається вашою
+                    if (TargetHz > 0 && nAvg > 0) a *= Math.Min(3.0, Math.Max(0.35, TargetHz / Math.Exp(logAvg)));
                     if (VibDepth > 0) a *= Math.Pow(2, VibDepth * Math.Sin(2 * Math.PI * VibRate * ts / 48000) / 12);
                     if (Tune > 0)
                     {
@@ -657,7 +673,8 @@ namespace Tembr
         Psola psola, psola2;
         bool psolaOn, harmOn;
         float[] harmBuf = new float[0];
-        float crushHold, envWah, svfLow, svfBand;
+        float crushHold, envWah, svfLow, svfBand, envBreath;
+        readonly Biquad breathHp = new Biquad(), breathLp = new Biquad();
         int crushCount;
         readonly Biquad hp = new Biquad(), lp = new Biquad(), ls = new Biquad(), hs = new Biquad(), hp2 = new Biquad(), dc = new Biquad();
         readonly Delay chorus = new Delay(SR / 10), echo = new Delay(SR * 2);
@@ -691,11 +708,12 @@ namespace Tembr
             if (psola == null || psola.HMax != hmax) psola = new Psola(hmax);
             psola.Alpha = spec.Pitch;
             psola.Beta = spec.Formant;
-            psola.VibDepth = V.Vibrato; psola.VibRate = Math.Max(0.5f, V.VibRate); psola.Tune = V.Tune;
+            psola.VibDepth = V.Vibrato; psola.VibRate = Math.Max(0.5f, V.VibRate); psola.Tune = V.Tune; psola.TargetHz = V.Target;
+            breathHp.Set("hp", 1800, SR); breathLp.Set("lp", 7000, SR);
             if (psola2 == null || psola2.HMax != hmax) psola2 = new Psola(hmax);
             psola2.Alpha = spec.Pitch * (float)Math.Pow(2, V.Harmony / 12.0);
             psola2.Beta = spec.Formant;
-            psola2.VibDepth = V.Vibrato; psola2.VibRate = psola.VibRate; psola2.Tune = V.Tune;
+            psola2.VibDepth = V.Vibrato; psola2.VibRate = psola.VibRate; psola2.Tune = V.Tune; psola2.TargetHz = V.Target;
             spec.Whisper = V.Whisper > 0.5f;
             hp.Set("hp", V.LowCut, SR);
             lp.Set("lp", V.HighCut, SR);
@@ -744,7 +762,7 @@ namespace Tembr
             spec.Denoise = Denoise;
             bool special = v.Robot > 0.5f || v.Whisper > 0.5f;
             bool harm = fx && !special && Math.Abs(v.Harmony) > 0.01f && v.HarmMix > 0;
-            bool shift = Math.Abs(v.Pitch) > 0.01f || Math.Abs(v.Formant) > 0.01f || v.Vibrato > 0 || v.Tune > 0 || harm;
+            bool shift = Math.Abs(v.Pitch) > 0.01f || Math.Abs(v.Formant) > 0.01f || v.Vibrato > 0 || v.Tune > 0 || v.Target > 0 || harm;
             // звичайна зміна висоти й тембру — природним PSOLA; робот і шепіт — спектрально
             bool usePsola = fx && shift && !special;
             bool needSpec = Denoise > 0 || (fx && special);
@@ -760,13 +778,20 @@ namespace Tembr
                 if (!psolaOn)
                 {
                     // без залишків старого звуку
-                    psola = new Psola(psola.HMax) { Alpha = psola.Alpha, Beta = psola.Beta, VibDepth = psola.VibDepth, VibRate = psola.VibRate, Tune = psola.Tune };
+                    var old = psola;
+                    psola = new Psola(old.HMax) { Alpha = old.Alpha, Beta = old.Beta, VibDepth = old.VibDepth, VibRate = old.VibRate, Tune = old.Tune, TargetHz = old.TargetHz };
+                    psola.InheritAverage(old);
                     psolaOn = true; harmOn = false;
                 }
                 if (harm)
                 {
                     // затримка в обох однакова, тож свіжий другий голос одразу збігається з головним
-                    if (!harmOn) { psola2 = new Psola(psola2.HMax) { Alpha = psola2.Alpha, Beta = psola2.Beta, VibDepth = psola2.VibDepth, VibRate = psola2.VibRate, Tune = psola2.Tune }; harmOn = true; }
+                    if (!harmOn)
+                    {
+                        psola2 = new Psola(psola2.HMax) { Alpha = psola2.Alpha, Beta = psola2.Beta, VibDepth = psola2.VibDepth, VibRate = psola2.VibRate, Tune = psola2.Tune, TargetHz = psola2.TargetHz };
+                        psola2.InheritAverage(psola);
+                        harmOn = true;
+                    }
                     // другий голос (гармонія / дубль) — той самий звук, зсунутий на інтервал
                     if (harmBuf.Length != n) harmBuf = new float[n];
                     Array.Copy(x, harmBuf, n);
@@ -791,6 +816,14 @@ namespace Tembr
                     if (v.Ring > 0) s *= (float)Math.Sin(2 * Math.PI * v.Ring * t) * 0.8f + (v.Robot > 0.5f ? 0.2f : 0.0f);
                     s = hp.Run(s); s = hp2.Run(s); s = lp.Run(s); s = ls.Run(s); s = hs.Run(s);
                     if (v.Hiss > 0) s += (float)(rnd.NextDouble() * 2 - 1) * 0.02f * v.Hiss;
+                    if (v.Breath > 0)
+                    {
+                        // подих: тихий шум на високих частотах, що йде за гучністю голосу
+                        float a = Math.Abs(s);
+                        envBreath += (a - envBreath) * (a > envBreath ? 0.02f : 0.002f);
+                        float nz = breathLp.Run(breathHp.Run((float)(rnd.NextDouble() * 2 - 1)));
+                        s += nz * envBreath * v.Breath * 1.5f;
+                    }
                     if (v.Wah > 0)
                     {
                         // авто-вау: чим голосніше, тим вища частота фільтра

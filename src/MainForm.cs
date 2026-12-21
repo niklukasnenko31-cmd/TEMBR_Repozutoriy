@@ -482,6 +482,8 @@ namespace Tembr
             new object[] { "HighCut", "Зріз верхів", 0f, 8000f, 50f, "hz" },
             new object[] { "Bass", "Баси", -12f, 12f, 1f, "db" },
             new object[] { "Treble", "Верхи", -12f, 12f, 1f, "db" },
+            new object[] { "Target", "Висота, Гц", 60f, 420f, 5f, "hz" },
+            new object[] { "Breath", "Подих", 0f, 1f, 0.01f, "pct" },
             new object[] { "Vibrato", "Вібрато", 0f, 2f, 0.05f, "pct" },
             new object[] { "Tune", "Автотюн", 0f, 1f, 0.01f, "pct" },
             new object[] { "Harmony", "Другий голос", -12f, 12f, 1f, "semi" },
@@ -992,6 +994,8 @@ namespace Tembr
             Section(p, "Висота й тембр");
             VoiceSlider(p, "Висота голосу", "Вище чи нижче, у півтонах", "Pitch", -12, 12, 1, Semi);
             VoiceSlider(p, "Тембр (форманти)", "Вліво — більший, «дорослий» голос, вправо — менший, дитячий", "Formant", -12, 12, 1, Semi);
+            VoiceSlider(p, "Бажана висота", "Середня висота нового голосу: ~110 Гц чоловічий, ~210 Гц жіночий, ~290 Гц дитячий. Працює з будь-яким голосом", "Target", 0, 420, 1, v => v == 0 ? "вимк." : v + " Гц");
+            VoiceSlider(p, "Подих", "Легкий видих у голосі: робить жіночі й літні голоси живішими", "Breath", 0, 1, 100, Pct);
             VoiceToggle(p, "Робот", "Монотонний металевий голос", "Robot");
             VoiceToggle(p, "Шепіт", "Голос без тону, як пошепки", "Whisper");
             Section(p, "Музика");
