@@ -190,7 +190,11 @@ namespace Tembr
     {
         const int N = 1 << 15, Mask = N - 1;
         public readonly int HMax, Delay;
-        readonly float[] buf = new float[N], acc = new float[N], ws = new float[N];
+        readonly float[] buf = new float[N], lp = new float[N], acc = new float[N], ws = new float[N];
+        // фільтр до 900 Гц (двічі) для пошуку висоти: шум і високі частоти не заважають
+        readonly float b0, b1, b2, a1, a2;
+        float z0, z1, z2, z3;
+        int hold;
         readonly float[] dec = new float[512], dif = new float[200], cmn = new float[200];
         long inPos, lastEst = -100000;
         double nextMark, ts, T = 240;
@@ -200,13 +204,23 @@ namespace Tembr
         int mHead, mCount;
         public float Alpha = 1, Beta = 1;
 
-        public Psola(int hmax) { HMax = hmax; Delay = 2 * hmax + 6; }
+        public Psola(int hmax)
+        {
+            HMax = hmax; Delay = 2 * hmax + 6;
+            double w = 2 * Math.PI * 900 / 48000, al = Math.Sin(w) / (2 * 0.707), cs = Math.Cos(w), a0 = 1 + al;
+            b0 = (float)((1 - cs) / 2 / a0); b1 = (float)((1 - cs) / a0); b2 = b0;
+            a1 = (float)(-2 * cs / a0); a2 = (float)((1 - al) / a0);
+        }
 
         public void Process(float[] x, int n)
         {
             for (int i = 0; i < n; i++)
             {
-                buf[inPos & Mask] = x[i];
+                float v0 = x[i];
+                buf[inPos & Mask] = v0;
+                float y = b0 * v0 + z0; z0 = b1 * v0 - a1 * y + z1; z1 = b2 * v0 - a2 * y;
+                float y2 = b0 * y + z2; z2 = b1 * y - a1 * y2 + z3; z3 = b2 * y - a2 * y2;
+                lp[inPos & Mask] = y2;
                 inPos++;
                 if (inPos - lastEst >= 240) { lastEst = inPos; Detect(inPos - 1024); }
                 Synth();
@@ -229,8 +243,7 @@ namespace Tembr
             double energy = 0;
             for (int i = 0; i < 512; i++)
             {
-                long p = st + i * 4;
-                float v = (buf[p & Mask] + buf[(p + 1) & Mask] + buf[(p + 2) & Mask] + buf[(p + 3) & Mask]) * 0.25f;
+                float v = lp[(st + i * 4) & Mask];
                 dec[i] = v; energy += v * v;
             }
             energy = Math.Sqrt(energy / 512);
@@ -244,16 +257,21 @@ namespace Tembr
             float run = 0;
             for (int t = 1; t <= tmax; t++) { run += dif[t]; cmn[t] = run > 1e-12f ? dif[t] * t / run : 1; }
             int best = -1;
-            if (energy > 1e-3)
+            float mn = 1;
+            for (int t = tmin; t < tmax; t++) if (cmn[t] < mn) mn = cmn[t];
+            // поріг відносно найкращого збігу: працює і з шумом у кімнаті, і з тихим мікрофоном
+            if (energy > 1e-5 && mn < 0.5f)
                 for (int t = tmin; t < tmax; t++)
-                    if (cmn[t] < 0.2f)
+                    if (cmn[t] < mn + 0.1f)
                     {
                         while (t + 1 < tmax && cmn[t + 1] < cmn[t]) t++;
                         best = t; break;
                     }
             prevVoiced = voiced;
-            voiced = best > 0;
-            if (!voiced) return;
+            if (best > 0) hold = 8;
+            else if (hold > 0) hold--;
+            voiced = best > 0 || hold > 0;      // короткі збої визначення не «вимикають» зміну голосу
+            if (best <= 0) return;
             float a = cmn[best - 1], b = cmn[best], c = cmn[best + 1], den = a - 2 * b + c;
             double est = (best + (Math.Abs(den) > 1e-12f ? 0.5 * (a - c) / den : 0)) * 4;
             T = prevVoiced ? 0.5 * est + 0.5 * T : est;
