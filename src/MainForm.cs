@@ -25,6 +25,8 @@ namespace Tembr
         readonly List<Chip> chips = new List<Chip>();
         readonly Timer uiTimer;
         readonly FlowLayoutPanel grid, chipBar;
+        PromoBanner promo;
+        bool promoHidden;
         readonly DockBar dock;
         readonly TextBox search;
         readonly Meter meterIn, meterOut;
@@ -146,6 +148,10 @@ namespace Tembr
             });
             voicesPage.Controls.Add(banner);
 
+            promo = new PromoBanner { SiteUrl = SiteUrl, TelegramUrl = TelegramUrl, Open = OpenUrl };
+            promo.Closed = () => { promoHidden = true; promo.Visible = false; LayoutVoices(); };    // ховається до наступного запуску
+            voicesPage.Controls.Add(promo);
+
             chipBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoScroll = false };
             foreach (var c in Voice.Categories)
             {
@@ -260,6 +266,7 @@ namespace Tembr
                 };
         }
 
+        public const string TelegramUrl = "https://t.me/Avtor_RNP";
         public const string SiteUrl = "https://dark-poetry-e483.nik-lukasnenko31.workers.dev/";   // сайт RNP
 
         /// <summary>Тонкий рядок унизу вікна: «© 2026 RNP», де RNP — посилання на сайт.</summary>
@@ -365,6 +372,8 @@ namespace Tembr
             int pad = Px(24), w = voicesPage.Width - pad * 2, y = Px(16);
             banner.Visible = !app.Host.CableFound;
             if (banner.Visible) { banner.SetBounds(pad, y, w, Px(98)); y += Px(112); }
+            promo.Visible = !promoHidden;
+            if (promo.Visible) { promo.SetBounds(pad, y, w, Px(104)); y += Px(118); }
             chipBar.SetBounds(pad, y, w, Px(38)); y += Px(52);
             grid.SetBounds(pad, y, w + Px(8), Math.Max(Px(100), voicesPage.Height - y));
             int dw = Px(300), dh = Px(92);
@@ -391,14 +400,14 @@ namespace Tembr
                 {
                     V = v, Selected = v == app.Selected, Favorite = app.IsFavorite(v), Font = fSmall,
                     Badge = key != 0 ? Hotkeys.Text(key) : "",
-                    Size = new Size(Px(132), Px(166)), Margin = new Padding(0, 0, Px(6), Px(6))
+                    Size = new Size(Px(110), Px(132)), Margin = new Padding(0, 0, Px(8), Px(4))
                 };
                 t.Click += (o, e) => app.SelectVoice(vv);
                 grid.Controls.Add(t);
             }
             if (q.Length == 0 && (category == "Усі" || category == "Мої"))
             {
-                var add = new DarkButton { Text = "+ Свій голос", Font = fRow, Size = new Size(Px(132), Px(132)), Margin = new Padding(Px(10), Px(10), Px(6), Px(30)), BackColor = Theme.Bg };
+                var add = new DarkButton { Text = "+ Свій голос", Font = fRow, Size = new Size(Px(96), Px(96)), Margin = new Padding(Px(4), Px(6), Px(8), Px(28)), BackColor = Theme.Bg };
                 add.Click += (o, e) => ShowPage("Конструктор");
                 grid.Controls.Add(add);
             }

@@ -701,3 +701,144 @@ namespace Tembr
         protected override void Dispose(bool disposing) { if (disposing) { anim.Dispose(); tip.Dispose(); } base.Dispose(disposing); }
     }
 }
+
+namespace Tembr
+{
+    /// <summary>Рекламна смужка RNP над голосами: логотип ‹RNP›, підпис і дві кнопки.</summary>
+    class PromoBanner : DarkControl
+    {
+        public string SiteUrl = "", TelegramUrl = "";
+        public Action<string> Open;
+        public Action Closed;
+        RectangleF bTg, bSite, bX;
+        int hot = -1;     // 0 — Telegram, 1 — сайт, 2 — закрити
+
+        static readonly Color G1 = Color.FromArgb(110, 231, 183), G2 = Color.FromArgb(56, 189, 248);
+
+        public PromoBanner() { BackColor = Theme.Bg; Cursor = Cursors.Default; }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int h = bTg.Contains(e.Location) ? 0 : bSite.Contains(e.Location) ? 1 : bX.Contains(e.Location) ? 2 : -1;
+            if (h != hot) { hot = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                if (hot == 0) Open?.Invoke(TelegramUrl);
+                else if (hot == 1) Open?.Invoke(SiteUrl);
+                else if (hot == 2) Closed?.Invoke();
+            }
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            float W = Width, H = Height, s = H / 120f;
+            var box = new RectangleF(0.5f, 0.5f, W - 1, H - 1);
+            using (var path = Theme.Round(box, 14 * s))
+            {
+                using (var b = new SolidBrush(Color.FromArgb(4, 5, 8))) g.FillPath(b, path);
+                // ледь помітна сітка, як на сайті
+                var old = g.Clip; g.SetClip(path);
+                using (var p = new Pen(Color.FromArgb(16, 255, 255, 255), 1))
+                {
+                    float step = 34 * s;
+                    for (float x = step / 2; x < W; x += step) g.DrawLine(p, x, 0, x, H);
+                    for (float y = step / 2; y < H; y += step) g.DrawLine(p, 0, y, W, y);
+                }
+                // м'яке світіння за логотипом
+                using (var gp = new GraphicsPath())
+                {
+                    gp.AddEllipse(-40 * s, -50 * s, 300 * s, 220 * s);
+                    using (var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(38, G2), SurroundColors = new[] { Color.FromArgb(0, G2) } })
+                        g.FillPath(pb, gp);
+                }
+                g.Clip = old;
+                using (var p = new Pen(Color.FromArgb(34, 255, 255, 255), 1)) g.DrawPath(p, path);
+            }
+
+            // ‹RNP›
+            float cy = H / 2, lx = 26 * s, ch = 26 * s, cw = 16 * s;
+            using (var f = new Font("Segoe UI Black", 34 * s, FontStyle.Bold, GraphicsUnit.Pixel))
+            {
+                var tsz = g.MeasureString("RNP", f, PointF.Empty, StringFormat.GenericTypographic);
+                float tx = lx + cw + 12 * s;
+                using (var pen = new Pen(new LinearGradientBrush(new PointF(lx, cy - ch), new PointF(lx + cw, cy + ch), G1, G2), 6.5f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    g.DrawLines(pen, new[] { new PointF(lx + cw, cy - ch), new PointF(lx, cy), new PointF(lx + cw, cy + ch) });
+                    float rx = tx + tsz.Width + 12 * s;
+                    g.DrawLines(pen, new[] { new PointF(rx, cy - ch), new PointF(rx + cw, cy), new PointF(rx, cy + ch) });
+                    lx = rx + cw;     // кінець логотипа
+                }
+                using (var b = new SolidBrush(Color.FromArgb(244, 244, 245)))
+                    g.DrawString("RNP", f, b, tx, cy - tsz.Height / 2, StringFormat.GenericTypographic);
+            }
+
+            // кнопки праворуч
+            using (var bf = new Font("Segoe UI Semibold", 12.5f * s, GraphicsUnit.Pixel))
+            {
+                float bh = 36 * s, gap = 10 * s, right = W - 44 * s;
+                float wSite = TextRenderer.MeasureText("Сайт RNP", bf).Width + 30 * s;
+                float wTg = TextRenderer.MeasureText("Telegram-канал", bf).Width + 46 * s;
+                bSite = new RectangleF(right - wSite, cy - bh / 2, wSite, bh);
+                bTg = new RectangleF(bSite.Left - gap - wTg, cy - bh / 2, wTg, bh);
+
+                using (var p = Theme.Round(bTg, bh / 2))
+                using (var b = new SolidBrush(hot == 0 ? Color.White : Color.FromArgb(240, 240, 242))) g.FillPath(b, p);
+                // значок паперового літачка
+                float px = bTg.Left + 16 * s, py = cy;
+                using (var b = new SolidBrush(Color.FromArgb(10, 10, 12)))
+                    g.FillPolygon(b, new[] { new PointF(px, py - 1 * s), new PointF(px + 13 * s, py - 6 * s), new PointF(px + 10 * s, py + 6 * s), new PointF(px + 6 * s, py + 2 * s) });
+                TextRenderer.DrawText(g, "Telegram-канал", bf, Rectangle.Round(new RectangleF(bTg.Left + 24 * s, bTg.Top, bTg.Width - 26 * s, bTg.Height)), Color.FromArgb(10, 10, 12),
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+                using (var p = Theme.Round(bSite, bh / 2))
+                {
+                    if (hot == 1) using (var b = new SolidBrush(Color.FromArgb(24, 255, 255, 255))) g.FillPath(b, p);
+                    using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), 1)) g.DrawPath(pen, p);
+                }
+                TextRenderer.DrawText(g, "Сайт RNP", bf, Rectangle.Round(bSite), Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+                // текст посередині, якщо є місце
+                float mx = lx + 28 * s, mw = bTg.Left - 20 * s - mx;
+                if (mw > 160 * s)
+                {
+                    using (var tf = new Font("Segoe UI Semibold", 15 * s, GraphicsUnit.Pixel))
+                    using (var sf = new Font("Segoe UI", 12 * s, GraphicsUnit.Pixel))
+                    {
+                        bool two = mw > 260 * s;
+                        float th = tf.Height + (two ? sf.Height + 2 * s : 0), ty = cy - th / 2;
+                        TextRenderer.DrawText(g, "Розробник некомерційних проєктів", tf, Rectangle.Round(new RectangleF(mx, ty, mw, tf.Height + 2)), Color.White,
+                            TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                        if (two)
+                            TextRenderer.DrawText(g, "Корисні проєкти без реклами й продажу — просто речі, які мають існувати", sf,
+                                Rectangle.Round(new RectangleF(mx, ty + tf.Height + 2 * s, mw, sf.Height + 2)), Color.FromArgb(150, 155, 170),
+                                TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                        // градієнтна риска під заголовком, як на сайті
+                        using (var lb = new LinearGradientBrush(new PointF(mx, 0), new PointF(mx + 60 * s, 0), G1, G2))
+                        using (var lp = new Pen(lb, 3 * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                            g.DrawLine(lp, mx + 1, ty - 7 * s, mx + 60 * s, ty - 7 * s);
+                    }
+                }
+
+                // × у куті
+                bX = new RectangleF(W - 30 * s, 8 * s, 22 * s, 22 * s);
+                using (var pen = new Pen(hot == 2 ? Color.White : Color.FromArgb(110, 115, 130), 1.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    float c = 5 * s, x0 = bX.Left + bX.Width / 2, y0 = bX.Top + bX.Height / 2;
+                    g.DrawLine(pen, x0 - c, y0 - c, x0 + c, y0 + c);
+                    g.DrawLine(pen, x0 + c, y0 - c, x0 - c, y0 + c);
+                }
+            }
+        }
+    }
+}
