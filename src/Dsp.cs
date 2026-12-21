@@ -229,7 +229,7 @@ namespace Tembr
                 {
                     int k = (int)(t & Mask);
                     float w = ws[k];
-                    x[i] = w > 1e-3f ? acc[k] / w : acc[k] * 1000f;
+                    x[i] = acc[k] / Math.Max(w, 1f) * 1.25f;     // 1.25 — щоб змінений голос не був тихішим
                     acc[k] = 0; ws[k] = 0;
                 }
                 else x[i] = 0;
@@ -298,8 +298,9 @@ namespace Tembr
                     if (d < bd) { bd = d; bi = k; }
                 }
                 double ta = mPos[bi], tp = mT[bi], step, h;
-                if (mV[bi]) { step = tp / Alpha; h = Math.Max(step, tp); }
-                else { step = 240; h = 240; }           // шиплячі й тиша: без зміни висоти
+                // шматочок завжди завширшки в один період (±T): саме так голос стає нижчим чи вищим, а не повторює старий тон
+                if (mV[bi]) { step = tp / Alpha; h = tp / Beta; }
+                else { step = 240; h = 240 / Beta; }    // шиплячі й тиша: без зміни висоти
                 double hout = Math.Min(HMax, h);
                 if (hout * Beta > HMax) hout = HMax / Beta;
                 int hi = (int)hout;
