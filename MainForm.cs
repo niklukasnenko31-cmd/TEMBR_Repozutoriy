@@ -24,7 +24,8 @@ namespace Tembr
         readonly List<Action> voiceRefreshers = new List<Action>();
         readonly List<Chip> chips = new List<Chip>();
         readonly Timer uiTimer;
-        readonly FlowLayoutPanel grid, chipBar;
+        readonly FlowLayoutPanel chipBar;
+        readonly VoiceGrid grid;
         Panel chipHost;
         Chip chipL, chipR;
         int chipScroll, lastTrial;
@@ -186,8 +187,12 @@ namespace Tembr
             host.Controls.Add(toast);            // поверх будь-якої сторінки
             app.Notice += t => { PlaceToast(); toast.Show(t); };
 
-            grid = new FlowLayoutPanel { BackColor = Theme.Bg, AutoScroll = true, WrapContents = true, Padding = new Padding(0, 0, 0, Px(120)) };
-            grid.HandleCreated += (o, e) => { try { Native.SetWindowTheme(grid.Handle, "DarkMode_Explorer", null); } catch { } };
+            grid = new VoiceGrid
+            {
+                Font = fSmall, TileW = Px(110), TileH = Px(132), Gap = Px(8), GapY = Px(4), BottomPad = Px(150), BarW = Px(10), Step = Px(120)
+            };
+            grid.VoiceClick += v => app.SelectVoice(v);
+            grid.AddClick += () => ShowPage("Конструктор");
             voicesPage.Controls.Add(grid);
 
             dock = new DockBar
@@ -430,12 +435,16 @@ namespace Tembr
             chipR.Location = new Point(w - chipR.Width, 0);
         }
 
+        string gridView = "";
+
         void FillGrid()
         {
-            grid.SuspendLayout();
-            foreach (Control c in grid.Controls) c.Dispose();
-            grid.Controls.Clear();
             string q = search.Text.Trim().ToLowerInvariant();
+            // нова категорія чи пошук — на початок; зміна голосу — лишаємось на місці
+            string view = category + "|" + q;
+            bool reset = view != gridView;
+            gridView = view;
+            var list = new List<VoiceGrid.Item>();
             foreach (var v in app.Voices)
             {
                 if (q.Length > 0 && v.Name.ToLowerInvariant().IndexOf(q) < 0) continue;
@@ -443,27 +452,16 @@ namespace Tembr
                 {
                     if (category == "Улюблені" ? !app.IsFavorite(v) : category == "Pro" ? !v.Pro : category == "Популярні" ? !v.IsPopular : v.Cat != category) continue;
                 }
-                var vv = v;
                 int key = app.VoiceKey(v);
-                var t = new AvatarTile
+                list.Add(new VoiceGrid.Item
                 {
-                    V = v, Selected = v == app.Selected, Favorite = app.IsFavorite(v), Locked = app.Locked(v), Popular = v.IsPopular, Font = fSmall,
-                    Badge = key != 0 ? Hotkeys.Text(key) : "",
-                    Size = new Size(Px(110), Px(132)), Margin = new Padding(0, 0, Px(8), Px(4))
-                };
-                t.Click += (o, e) => app.SelectVoice(vv);
-                grid.Controls.Add(t);
+                    V = v, Selected = v == app.Selected, Favorite = app.IsFavorite(v), Locked = app.Locked(v), Popular = v.IsPopular,
+                    Badge = key != 0 ? Hotkeys.Text(key) : ""
+                });
             }
-            if (q.Length == 0 && (category == "Усі" || category == "Мої"))
-            {
-                var add = new DarkButton { Text = "+ Свій голос", Font = fRow, Size = new Size(Px(96), Px(96)), Margin = new Padding(Px(4), Px(6), Px(8), Px(28)), BackColor = Theme.Bg };
-                add.Click += (o, e) => ShowPage("Конструктор");
-                grid.Controls.Add(add);
-            }
-            if (grid.Controls.Count == 0)
-                grid.Controls.Add(new Label { Text = category == "Улюблені" ? "Тут з'являться голоси, які ви позначите сердечком." : "Нічого не знайдено.",
-                    Font = fRow, ForeColor = Theme.Mute, AutoSize = true, Margin = new Padding(0, Px(20), 0, 0) });
-            grid.ResumeLayout();
+            if (q.Length == 0 && (category == "Усі" || category == "Мої")) list.Add(new VoiceGrid.Item { IsAdd = true });
+            grid.EmptyText = category == "Улюблені" ? "Тут з'являться голоси, які ви позначите сердечком." : "Нічого не знайдено.";
+            grid.SetItems(list, reset);
         }
 
         // ---------- права панель ----------
@@ -489,6 +487,7 @@ namespace Tembr
             new object[] { "Vibrato", "Вібрато", 0f, 2f, 0.05f, "pct" },
             new object[] { "Tune", "Автотюн", 0f, 1f, 0.01f, "pct" },
             new object[] { "Harmony", "Другий голос", -12f, 12f, 1f, "semi" },
+            new object[] { "HarmMix", "Гучність другого голосу", 0f, 1f, 0.01f, "pct" },
             new object[] { "Crush", "8-біт", 0f, 1f, 0.01f, "pct" },
             new object[] { "Wah", "Вау", 0f, 1f, 0.01f, "pct" },
         };
@@ -574,15 +573,33 @@ namespace Tembr
             paramList.Controls.Add(vol);
 
             var sel = app.Selected;
-            foreach (var q in QuickParams)
+            // голос може сам сказати, які повзунки показати і як їх назвати (напр. «Глибина», «Хрип»)
+            var shown = new List<object[]>();
+            var names = new Dictionary<string, string>();
+            if (!string.IsNullOrEmpty(sel.Knobs))
+                foreach (var part in sel.Knobs.Split(';'))
+                {
+                    var kv = part.Split(':');
+                    var q = Array.Find(QuickParams, x => (string)x[0] == kv[0].Trim());
+                    if (q == null) continue;
+                    shown.Add(q);
+                    if (kv.Length > 1) names[kv[0].Trim()] = kv[1].Trim();
+                }
+            else
+                foreach (var q in QuickParams)
+                {
+                    string f = (string)q[0];
+                    if (f == "Pitch" || f == "Formant" || Math.Abs(sel.Get(f)) >= 1e-4f) shown.Add(q);
+                }
+            foreach (var q in shown)
             {
                 string field = (string)q[0];
                 float baseVal = sel.Get(field);
-                bool always = field == "Pitch" || field == "Formant";
-                if (!always && Math.Abs(baseVal) < 1e-4f) continue;
+                string label;
+                if (!names.TryGetValue(field, out label)) label = (string)q[1];
                 var sb = new SliderBar
                 {
-                    Label = (string)q[1], Min = (float)q[2], Max = (float)q[3], Step = (float)q[4], Default = baseVal,
+                    Label = label, Min = (float)q[2], Max = (float)q[3], Step = (float)q[4], Default = baseVal,
                     Format = Fmt((string)q[5]), Font = fRow, Size = new Size(w, Px(40)), Margin = new Padding(0, 0, 0, Px(8))
                 };
                 sb.Value = app.Working.Get(field);

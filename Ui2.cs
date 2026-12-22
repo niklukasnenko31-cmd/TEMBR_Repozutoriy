@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace Tembr
@@ -314,6 +315,32 @@ namespace Tembr
         Timer anim;
         public AvatarTile() { BackColor = Theme.Bg; }
 
+        Bitmap cache;
+        string cacheKey;
+
+        /// <summary>Аватарка, намальована один раз (перемальовується лише коли щось змінилось).</summary>
+        Bitmap AvatarImage(int d)
+        {
+            string key = d + "|" + V.Art + "|" + V.Cat + "|" + Selected + "|" + Locked;
+            if (cache != null && cacheKey == key) return cache;
+            cache?.Dispose();
+            int m = (int)(d * 0.18f);
+            cache = new Bitmap(d + m * 2, d + m * 2, PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(cache))
+            {
+                g.Clear(Color.Transparent);
+                Avatars.Draw(g, V, new RectangleF(m, m, d, d), Selected, Locked);
+            }
+            cacheKey = key;
+            return cache;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { cache?.Dispose(); cache = null; anim?.Stop(); }
+            base.Dispose(disposing);
+        }
+
         void AnimateTo(float to)
         {
             float from = grow;
@@ -331,11 +358,21 @@ namespace Tembr
             var g = e.Graphics;
             g.Clear(BackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            float d = Width * 0.7f;
-            var r = new RectangleF((Width - d) / 2, Width * 0.1f, d, d);
+            int di = (int)(Width * 0.7f);
+            float d = di;
+            var r = new RectangleF((Width - di) / 2, (int)(Width * 0.1f), d, d);
             float inf = Width * 0.03f * grow;
             r.Inflate(inf, inf);
-            Avatars.Draw(g, V, r, Selected, Locked);
+            // готова картинка з кешу: під час гортання нічого не перемальовується заново
+            var bmp = AvatarImage(di);
+            float m = (bmp.Width - di) / 2f;
+            if (inf == 0) g.DrawImageUnscaled(bmp, (int)(r.X - m), (int)(r.Y - m));
+            else
+            {
+                float s = r.Width / d;
+                g.InterpolationMode = InterpolationMode.Bilinear;
+                g.DrawImage(bmp, r.X - m * s, r.Y - m * s, bmp.Width * s, bmp.Height * s);
+            }
             if (Favorite)
                 using (var b = new SolidBrush(Theme.Accent2))
                 {
@@ -970,5 +1007,49 @@ namespace Tembr
         }
 
         protected override void Dispose(bool disposing) { if (disposing) hide.Dispose(); base.Dispose(disposing); }
+    }
+
+    /// <summary>Сітка голосів із плавним гортанням коліщатком миші.</summary>
+    class SmoothFlow : FlowLayoutPanel
+    {
+        readonly Timer t = new Timer { Interval = 15 };
+        float pos, target;
+        public int Step = 100;
+
+        public SmoothFlow()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            t.Tick += (o, e) =>
+            {
+                int max = Math.Max(0, DisplayRectangle.Height - ClientSize.Height);
+                target = Math.Max(0, Math.Min(max, target));
+                pos += (target - pos) * 0.3f;
+                if (Math.Abs(target - pos) < 0.6f) { pos = target; t.Stop(); }
+                AutoScrollPosition = new Point(0, (int)Math.Round(pos));
+            };
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_MOUSEWHEEL = 0x020A;
+            if (m.Msg == WM_MOUSEWHEEL && VerticalScroll.Visible)
+            {
+                int delta = (short)(((long)m.WParam >> 16) & 0xFFFF);
+                if (!t.Enabled) pos = target = -AutoScrollPosition.Y;
+                target -= delta / 120f * Step;
+                t.Start();
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnScroll(ScrollEventArgs se)
+        {
+            if (!t.Enabled) pos = target = -AutoScrollPosition.Y;
+            base.OnScroll(se);
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) t.Dispose(); base.Dispose(disposing); }
     }
 }

@@ -40,6 +40,8 @@ namespace Tembr
         public float Target;       // бажана висота голосу, Гц (0 — вимк.): працює однаково для будь-якого вхідного голосу
         public float Breath;       // «подих» у голосі 0…1 (жіночі й літні голоси)
         public bool Pro;           // голос доступний у Pro
+        /// <summary>Які повзунки показати справа і як їх назвати: "Pitch:Глибина;Distort:Хрип" (порожньо — як зазвичай).</summary>
+        public string Knobs = "";
 
         static readonly string[] Keys =
             { "Pitch", "Formant", "Robot", "Whisper", "Ring", "Distort", "Chorus", "Flanger", "Tremolo", "Echo", "EchoMs",
@@ -109,7 +111,7 @@ namespace Tembr
 
         /// <summary>Найпопулярніші голоси — завжди на початку, саме в такому порядку.</summary>
         public static readonly string[] Popular =
-            { "Чистий мікрофон", "Глибокий", "Демон", "Бурундук", "Собор", "Печера", "Мегафон", "Рація", "Диктор", "Вокзал" };
+            { "Чистий мікрофон", "Глибокий", "Монстр", "Бурундук", "Собор", "Печера", "Мегафон", "Рація", "Диктор", "Вокзал" };
 
         /// <summary>Вбудовані голоси: спершу популярні, далі безкоштовні, потім Pro.</summary>
         public static List<Voice> Ordered()
@@ -139,22 +141,23 @@ namespace Tembr
         public static List<Voice> BuiltIns() => new List<Voice>
         {
             B("Люди", "mic", "Чистий мікрофон", v => { }),
-            B("Глибокі", "deep", "Глибокий", v => { v.Pitch = -4; v.Formant = -2; v.Bass = 3; }),
+            // один «Глибокий» замість Нижчого, Велетня й Титана: глибину й решту крутять повзунками
+            B("Глибокі", "deep", "Глибокий", v => { v.Pitch = -4; v.Formant = -2; v.Bass = 3; v.Room = 0.8f;
+                v.Knobs = "Pitch:Глибина;Formant:Розмір голосу;Bass:Баси;Distort:Хрип;Reverb:Луна"; }),
             B("Люди", "announcer", "Диктор", v => { v.Pitch = -2; v.Formant = -1; v.Bass = 4; v.Treble = 2; v.Reverb = 0.12f; v.Room = 0.4f; }),
             B("Люди", "old", "Дідусь", v => { v.Pitch = -2; v.Formant = -1; v.Tremolo = 0.18f; v.HighCut = 5000; }),
             B("Високі", "up", "Вищий", v => { v.Pitch = 4; v.Formant = 3; }),
-            B("Глибокі", "down", "Нижчий", v => { v.Pitch = -5; v.Formant = -2.5f; }),
             B("Високі", "baby", "Дитячий", v => { v.Target = 290; v.Formant = 5; v.Treble = 2; }),
             B("Високі", "chipmunk", "Бурундук", v => { v.Pitch = 11; v.Formant = 8; }),
             B("Високі", "elf", "Ельф", v => { v.Pitch = 5; v.Formant = 6; v.Chorus = 0.35f; v.Reverb = 0.15f; }),
-            B("Глибокі", "giant", "Велетень", v => { v.Pitch = -8; v.Formant = -6; v.Reverb = 0.25f; v.Room = 0.8f; v.Bass = 4; }),
-            B("Глибокі", "troll", "Троль", v => { v.Pitch = -6; v.Formant = -3; v.Distort = 0.2f; v.Bass = 3; }),
             B("Роботи", "robot", "Робот", v => { v.Robot = 1; v.Ring = 60; v.Flanger = 0.3f; v.Distort = 0.15f; }),
             B("Роботи", "cyborg", "Кіборг", v => { v.Robot = 1; v.Pitch = -3; v.Formant = -2; v.Flanger = 0.4f; v.Reverb = 0.15f; }),
             B("Роботи", "android", "Андроїд", v => { v.Pitch = 2; v.Ring = 180; v.Chorus = 0.3f; v.HighCut = 6000; }),
             B("Роботи", "alien", "Інопланетянин", v => { v.Pitch = 3; v.Ring = 420; v.Flanger = 0.6f; v.Echo = 0.2f; v.EchoMs = 120; }),
-            B("Жахи", "demon", "Демон", v => { v.Pitch = -9; v.Formant = -4; v.Distort = 0.4f; v.Reverb = 0.35f; v.Room = 0.9f; v.Bass = 5; }),
-            B("Жахи", "monster", "Монстр", v => { v.Pitch = -11; v.Formant = -8; v.Distort = 0.55f; v.Bass = 6; }),
+            // один «Монстр» замість Демона, Троля, Ведмедя, Мутанта й Володаря безодні
+            B("Жахи", "monster", "Монстр", v => { v.Pitch = -9; v.Formant = -5; v.Distort = 0.4f; v.Bass = 5; v.Reverb = 0.3f; v.Room = 0.9f;
+                v.Harmony = -12; v.HarmMix = 0.25f;
+                v.Knobs = "Pitch:Глибина;Formant:Розмір;Distort:Хрип;HarmMix:Рик;Reverb:Луна;Ring:Метал"; }),
             B("Жахи", "ghost", "Привид", v => { v.Whisper = 1; v.Pitch = 2; v.Reverb = 0.5f; v.Room = 0.9f; v.Echo = 0.3f; v.EchoMs = 350; }),
             B("Жахи", "zombie", "Зомбі", v => { v.Pitch = -4; v.Formant = -2; v.Distort = 0.3f; v.Tremolo = 0.25f; v.HighCut = 3500; }),
             B("Жахи", "whisper", "Шепіт", v => { v.Whisper = 1; v.LowCut = 300; v.Treble = 3; }),
@@ -186,8 +189,6 @@ namespace Tembr
             P("Високі", "mouse", "Мишеня", v => { v.Pitch = 12; v.Formant = 9; }),
             P("Високі", "fairy", "Фея", v => { v.Pitch = 6; v.Formant = 5; v.Chorus = 0.4f; v.Reverb = 0.3f; v.Echo = 0.15f; }),
             P("Високі", "toon", "Мультяшка", v => { v.Pitch = 8; v.Formant = 3; v.Vibrato = 0.3f; v.VibRate = 6; }),
-            P("Глибокі", "titan", "Титан", v => { v.Pitch = -10; v.Formant = -5; v.Bass = 6; v.Reverb = 0.3f; v.Room = 0.9f; }),
-            P("Глибокі", "bear", "Ведмідь", v => { v.Pitch = -7; v.Formant = -5; v.Distort = 0.15f; v.Bass = 4; }),
             P("Глибокі", "viking", "Вікінг", v => { v.Pitch = -5; v.Formant = -3; v.Distort = 0.1f; v.Reverb = 0.25f; v.Room = 0.8f; }),
             P("Глибокі", "pirate", "Пірат", v => { v.Pitch = -3; v.Formant = -2; v.Distort = 0.15f; v.Reverb = 0.1f; v.Vibrato = 0.15f; v.VibRate = 4; }),
             P("Роботи", "ai", "ШІ-асистент", v => { v.Formant = 1; v.Tune = 1; v.Chorus = 0.2f; v.Treble = 2; }),
@@ -203,8 +204,6 @@ namespace Tembr
             P("Жахи", "clown", "Блазень", v => { v.Pitch = 5; v.Formant = 2; v.Vibrato = 0.6f; v.VibRate = 7; v.Distort = 0.1f; v.Reverb = 0.2f; }),
             P("Жахи", "vampire", "Вампір", v => { v.Pitch = -3; v.Formant = -1; v.Reverb = 0.4f; v.Room = 0.95f; v.Echo = 0.15f; }),
             P("Жахи", "witch", "Відьма", v => { v.Pitch = 4; v.Formant = 1; v.Vibrato = 0.5f; v.VibRate = 6; v.Distort = 0.1f; }),
-            P("Жахи", "abyss", "Володар безодні", v => { v.Pitch = -9; v.Harmony = -5; v.HarmMix = 0.5f; v.Distort = 0.4f; v.Bass = 5; v.Reverb = 0.4f; v.Room = 0.95f; }),
-            P("Жахи", "mutant", "Мутант", v => { v.Pitch = -5; v.Formant = 3; v.Distort = 0.35f; v.Ring = 25; }),
             P("Техніка", "policeradio", "Поліцейська рація", v => { v.LowCut = 600; v.HighCut = 3000; v.Distort = 0.5f; v.Hiss = 0.4f; v.Reverb = 0.05f; }),
             P("Техніка", "oldradio", "Старе радіо", v => { v.LowCut = 400; v.HighCut = 3500; v.Distort = 0.25f; v.Hiss = 0.4f; v.Tremolo = 0.05f; }),
             P("Техніка", "cheapmic", "Дешевий мікрофон", v => { v.LowCut = 300; v.HighCut = 4500; v.Distort = 0.35f; v.Hiss = 0.15f; }),
