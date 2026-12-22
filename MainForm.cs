@@ -477,6 +477,7 @@ namespace Tembr
         // Параметри голосу, які можуть з'явитися в панелі: поле, назва, мінімум, максимум, крок, формат
         static readonly object[][] QuickParams =
         {
+            new object[] { "Tone", "Тон", 0f, 100f, 1f, "num" },
             new object[] { "Pitch", "Тон", -12f, 12f, 1f, "semi" },
             new object[] { "Formant", "Тембр", -12f, 12f, 1f, "semi" },
             new object[] { "Ring", "Метал", 0f, 1000f, 10f, "hz" },
@@ -509,6 +510,7 @@ namespace Tembr
                 case "semi": return v => ((int)Math.Round(v)).ToString();
                 case "hz": return v => v < 1 ? "вимк" : ((int)v).ToString();
                 case "db": return v => ((int)Math.Round(v)).ToString();
+                case "num": return v => ((int)Math.Round(v)).ToString();
                 default: return v => ((int)Math.Round(v * 100)).ToString();
             }
         }
@@ -599,6 +601,7 @@ namespace Tembr
                 foreach (var q in QuickParams)
                 {
                     string f = (string)q[0];
+                    if (f == "Tone") continue;      // «Тон» 0…100 показується лише там, де голос сам його просить
                     if (f == "Pitch" || f == "Formant" || Math.Abs(sel.Get(f)) >= 1e-4f) shown.Add(q);
                 }
             foreach (var q in shown)
@@ -1027,6 +1030,7 @@ namespace Tembr
             Section(p, "Висота й тембр");
             VoiceSlider(p, "Висота голосу", "Вище чи нижче, у півтонах", "Pitch", -12, 12, 1, Semi);
             VoiceSlider(p, "Тембр (форманти)", "Вліво — більший, «дорослий» голос, вправо — менший, дитячий", "Formant", -12, 12, 1, Semi);
+            VoiceSlider(p, "Тон (як у Voicemod)", "Один повзунок: 50 — ваш голос, вліво — нижче й «більше», вправо — вище", "Tone", 0, 100, 1, v => v.ToString());
             VoiceSlider(p, "Бажана висота", "Середня висота нового голосу: ~110 Гц чоловічий, ~210 Гц жіночий, ~290 Гц дитячий. Працює з будь-яким голосом", "Target", 0, 420, 1, v => v == 0 ? "вимк." : v + " Гц");
             VoiceSlider(p, "Подих", "Легкий видих у голосі: робить жіночі й літні голоси живішими", "Breath", 0, 1, 100, Pct);
             VoiceToggle(p, "Робот", "Монотонний металевий голос", "Robot");

@@ -40,6 +40,18 @@ namespace Tembr
         public float Target;       // бажана висота голосу, Гц (0 — вимк.): працює однаково для будь-якого вхідного голосу
         public float Breath;       // «подих» у голосі 0…1 (жіночі й літні голоси)
         public float Clip;         // жорстке перевантаження 0…1: голос «рветься», як у гучномовці на межі
+        public float Tone = 50;    // «Тон» як у Voicemod: 0…100, 50 — ваш голос; змінює висоту разом із «розміром» голосу
+
+        /// <summary>Тон 0…100 → півтони: вниз до −16 (на півтори октави), вгору до +8.</summary>
+        public static float ToneSemitones(float tone)
+        {
+            float t = Math.Max(0, Math.Min(100, tone)) - 50;
+            return t < 0 ? t * 16f / 50f : t * 8f / 50f;
+        }
+
+        /// <summary>Підсумкова висота й тембр у півтонах з урахуванням «Тону».</summary>
+        public float PitchTotal => Pitch + ToneSemitones(Tone);
+        public float FormantTotal => Formant + ToneSemitones(Tone) * 0.6f;
         public bool Pro;           // голос доступний у Pro
         /// <summary>Які повзунки показати справа і як їх назвати: "Pitch:Глибина;Distort:Хрип" (порожньо — як зазвичай).</summary>
         public string Knobs = "";
@@ -47,7 +59,7 @@ namespace Tembr
         static readonly string[] Keys =
             { "Pitch", "Formant", "Robot", "Whisper", "Ring", "Distort", "Chorus", "Flanger", "Tremolo", "Echo", "EchoMs",
               "EchoFb", "Reverb", "Room", "LowCut", "HighCut", "Bass", "Treble", "Hiss",
-              "Vibrato", "VibRate", "Tune", "Harmony", "HarmMix", "Crush", "Wah", "Target", "Breath", "Clip" };
+              "Vibrato", "VibRate", "Tune", "Harmony", "HarmMix", "Crush", "Wah", "Target", "Breath", "Clip", "Tone" };
 
         public Voice Clone() { var v = (Voice)MemberwiseClone(); v.Builtin = false; return v; }
 
@@ -112,7 +124,7 @@ namespace Tembr
 
         /// <summary>Найпопулярніші голоси — завжди на початку, саме в такому порядку.</summary>
         public static readonly string[] Popular =
-            { "Чистий мікрофон", "Глибокий", "Монстр", "Бурундук", "Собор", "Печера", "Мегафон", "Рація", "Диктор", "Вокзал" };
+            { "Чистий мікрофон", "Свій тон", "Глибокий", "Монстр", "Бурундук", "Собор", "Печера", "Мегафон", "Рація", "Диктор", "Вокзал" };
 
         /// <summary>Вбудовані голоси: спершу популярні, далі безкоштовні, потім Pro.</summary>
         public static List<Voice> Ordered()
@@ -142,6 +154,8 @@ namespace Tembr
         public static List<Voice> BuiltIns() => new List<Voice>
         {
             B("Люди", "mic", "Чистий мікрофон", v => { }),
+            // як «Custom Pitch»: один повзунок «Тон» 0…100, 50 — ваш голос
+            B("Люди", "tone", "Свій тон", v => { v.Tone = 35; v.Knobs = "Tone:Тон"; }),
             // один «Глибокий» замість Нижчого, Велетня й Титана: глибину й решту крутять повзунками
             B("Глибокі", "deep", "Глибокий", v => { v.Pitch = -4; v.Formant = -2; v.Bass = 3; v.Room = 0.8f;
                 v.Knobs = "Pitch:Глибина;Formant:Розмір голосу;Bass:Баси;Distort:Хрип;Reverb:Луна"; }),
@@ -690,6 +704,7 @@ namespace Tembr
         int specSize;
         Psola psola, psola2;
         bool psolaOn, harmOn;
+        string psolaVoice = "";
         float[] harmBuf = new float[0];
         float crushHold, envWah, svfLow, svfBand, envBreath;
         readonly Biquad breathHp = new Biquad(), breathLp = new Biquad();
@@ -719,8 +734,8 @@ namespace Tembr
         {
             int want = LowLatency ? 512 : 1024;
             if (spec == null || specSize != want) { spec = new Spectral(want, SR); specSize = want; }
-            spec.Pitch = (float)Math.Pow(2, V.Pitch / 12.0);
-            spec.Formant = (float)Math.Pow(2, V.Formant / 12.0);
+            spec.Pitch = (float)Math.Pow(2, V.PitchTotal / 12.0);
+            spec.Formant = (float)Math.Pow(2, V.FormantTotal / 12.0);
             spec.Robot = V.Robot > 0.5f;
             int hmax = LowLatency ? 512 : 768;
             if (psola == null || psola.HMax != hmax) psola = new Psola(hmax);
@@ -799,9 +814,11 @@ namespace Tembr
             spec.Denoise = Denoise;
             bool special = v.Robot > 0.5f || v.Whisper > 0.5f;
             bool harm = fx && !special && Math.Abs(v.Harmony) > 0.01f && v.HarmMix > 0;
-            bool shift = Math.Abs(v.Pitch) > 0.01f || Math.Abs(v.Formant) > 0.01f || v.Vibrato > 0 || v.Tune > 0 || v.Target > 0 || harm;
-            // звичайна зміна висоти й тембру — природним PSOLA; робот і шепіт — спектрально
-            bool usePsola = fx && shift && !special;
+            bool shift = Math.Abs(v.PitchTotal) > 0.01f || Math.Abs(v.FormantTotal) > 0.01f || v.Vibrato > 0 || v.Tune > 0 || v.Target > 0 || harm;
+            // звичайна зміна висоти й тембру — природним PSOLA; робот і шепіт — спектрально.
+            // Коли повзунок «Тон» проходить через середину, обробку не вимикаємо: інакше голос «клацне» й стрибне затримка.
+            bool usePsola = fx && !special && (shift || (psolaOn && v.Name == psolaVoice));
+            if (usePsola) psolaVoice = v.Name;
             bool needSpec = Denoise > 0 || (fx && special);
             if (needSpec)
             {
