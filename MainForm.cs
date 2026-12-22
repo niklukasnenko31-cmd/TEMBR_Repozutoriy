@@ -490,6 +490,7 @@ namespace Tembr
             new object[] { "HarmMix", "Гучність другого голосу", 0f, 1f, 0.01f, "pct" },
             new object[] { "Crush", "8-біт", 0f, 1f, 0.01f, "pct" },
             new object[] { "Wah", "Вау", 0f, 1f, 0.01f, "pct" },
+            new object[] { "Clip", "Перегруз", 0f, 1f, 0.01f, "pct" },
         };
 
         static Func<float, string> Fmt(string kind)
@@ -1035,6 +1036,7 @@ namespace Tembr
             VoiceSlider(p, "Шум рації", null, "Hiss", 0, 1, 100, Pct);
             VoiceSlider(p, "8-біт", "Грубий цифровий звук старих ігор", "Crush", 0, 1, 100, Pct);
             VoiceSlider(p, "Вау-фільтр", "Звук «вау», що реагує на гучність", "Wah", 0, 1, 100, Pct);
+            VoiceSlider(p, "Перегруз", "Жорстко «рве» голос, як гучномовець на максимумі", "Clip", 0, 1, 100, Pct);
             Section(p, "Простір");
             VoiceSlider(p, "Луна", null, "Echo", 0, 1, 100, Pct);
             VoiceSlider(p, "Затримка луни", null, "EchoMs", 50, 1000, 1, v => v + " мс");

@@ -39,6 +39,7 @@ namespace Tembr
         public float Wah;          // вау-фільтр 0…1
         public float Target;       // бажана висота голосу, Гц (0 — вимк.): працює однаково для будь-якого вхідного голосу
         public float Breath;       // «подих» у голосі 0…1 (жіночі й літні голоси)
+        public float Clip;         // жорстке перевантаження 0…1: голос «рветься», як у гучномовці на межі
         public bool Pro;           // голос доступний у Pro
         /// <summary>Які повзунки показати справа і як їх назвати: "Pitch:Глибина;Distort:Хрип" (порожньо — як зазвичай).</summary>
         public string Knobs = "";
@@ -46,7 +47,7 @@ namespace Tembr
         static readonly string[] Keys =
             { "Pitch", "Formant", "Robot", "Whisper", "Ring", "Distort", "Chorus", "Flanger", "Tremolo", "Echo", "EchoMs",
               "EchoFb", "Reverb", "Room", "LowCut", "HighCut", "Bass", "Treble", "Hiss",
-              "Vibrato", "VibRate", "Tune", "Harmony", "HarmMix", "Crush", "Wah", "Target", "Breath" };
+              "Vibrato", "VibRate", "Tune", "Harmony", "HarmMix", "Crush", "Wah", "Target", "Breath", "Clip" };
 
         public Voice Clone() { var v = (Voice)MemberwiseClone(); v.Builtin = false; return v; }
 
@@ -163,7 +164,8 @@ namespace Tembr
             B("Жахи", "whisper", "Шепіт", v => { v.Whisper = 1; v.LowCut = 300; v.Treble = 3; }),
             B("Техніка", "radio", "Рація", v => { v.LowCut = 500; v.HighCut = 2800; v.Distort = 0.45f; v.Hiss = 0.25f; }),
             B("Техніка", "phone", "Телефон", v => { v.LowCut = 400; v.HighCut = 3200; v.Distort = 0.15f; }),
-            B("Техніка", "megaphone", "Мегафон", v => { v.LowCut = 650; v.HighCut = 3800; v.Distort = 0.6f; v.Reverb = 0.1f; }),
+            B("Техніка", "megaphone", "Мегафон", v => { v.LowCut = 650; v.HighCut = 3800; v.Distort = 0.6f; v.Reverb = 0.1f; v.Clip = 0.5f;
+                v.Knobs = "Clip:Перегруз;Distort:Хрип;LowCut:Зріз низів;HighCut:Зріз верхів;Reverb:Луна"; }),
             B("Техніка", "astronaut", "Космонавт", v => { v.LowCut = 350; v.HighCut = 3500; v.Distort = 0.25f; v.Hiss = 0.12f; v.Reverb = 0.2f; }),
             B("Техніка", "pilot", "Пілот", v => { v.LowCut = 300; v.HighCut = 3000; v.Distort = 0.3f; v.Hiss = 0.35f; }),
             B("Простір", "cave", "Печера", v => { v.Reverb = 0.55f; v.Room = 0.95f; v.Echo = 0.25f; v.EchoMs = 420; v.EchoFb = 0.4f; }),
@@ -885,6 +887,12 @@ namespace Tembr
                     }
                     else echo.Push(0);
                     if (v.Reverb > 0) s = s * (1 - v.Reverb * 0.4f) + reverb.Run(s) * v.Reverb * 1.4f;
+                    if (v.Clip > 0)
+                    {
+                        // підсилюємо й жорстко обрізаємо: той самий «рваний» звук, що дає гучність 300% без обмежувача
+                        float k = 1 + v.Clip * 4;
+                        s = Math.Max(-0.85f, Math.Min(0.85f, s * k));
+                    }
                     x[i] = s;
                 }
             }
