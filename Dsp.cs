@@ -679,7 +679,7 @@ namespace Tembr
     }
 
     /// <summary>Звук із саундборду, що зараз грає.</summary>
-    class Playing { public float[] Data; public int Pos; public float Vol; }
+    class Playing { public float[] Data; public int Pos; public float Vol; public object Key; public bool Loop; }
 
     /// <summary>Увесь ланцюжок обробки голосу.</summary>
     class Engine
@@ -741,6 +741,25 @@ namespace Tembr
             dc.Set("hp", 30, SR);
             reverb.Room = V.Room;
             version = Version;
+        }
+
+        /// <summary>Зупинити конкретний звук.</summary>
+        public void Stop(object key) { lock (gate) playing.RemoveAll(p => p.Key == key); }
+
+        /// <summary>Скільки вже відіграно (0…1), або -1, якщо звук не грає.</summary>
+        public float Progress(object key)
+        {
+            lock (gate)
+                foreach (var p in playing)
+                    if (p.Key == key && p.Data.Length > 0) return p.Pos / (float)p.Data.Length;
+            return -1;
+        }
+
+        public bool AnyPlaying { get { lock (gate) return playing.Count > 0; } }
+
+        public void Play(float[] data, float vol, object key, bool loop)
+        {
+            lock (gate) playing.Add(new Playing { Data = data, Vol = vol, Key = key, Loop = loop });
         }
 
         public void Play(float[] data, float vol)
@@ -903,7 +922,11 @@ namespace Tembr
                 for (int p = playing.Count - 1; p >= 0; p--)
                 {
                     var pl = playing[p];
-                    for (int i = 0; i < n && pl.Pos < pl.Data.Length; i++) x[i] += pl.Data[pl.Pos++] * pl.Vol;
+                    for (int i = 0; i < n && pl.Pos < pl.Data.Length; i++)
+                    {
+                        x[i] += pl.Data[pl.Pos++] * pl.Vol;
+                        if (pl.Loop && pl.Pos >= pl.Data.Length) pl.Pos = 0;      // повтор по колу
+                    }
                     if (pl.Pos >= pl.Data.Length) playing.RemoveAt(p);
                 }
             }

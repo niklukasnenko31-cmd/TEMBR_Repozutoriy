@@ -37,6 +37,7 @@
   <!-- картинки голосів (один архів art.zip) вшиваються прямо в Tembr.exe -->
   <ItemGroup>
     <EmbeddedResource Include="art.zip" LogicalName="art.zip" Condition="Exists('art.zip')" />
+    <EmbeddedResource Include="sounds.zip" LogicalName="sounds.zip" Condition="Exists('sounds.zip')" />
   </ItemGroup>
 
   <ItemGroup>

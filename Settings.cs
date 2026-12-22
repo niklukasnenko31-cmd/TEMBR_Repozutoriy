@@ -27,6 +27,8 @@ namespace Tembr
         public bool Limiter = true;
         public bool LowLatency = false;
         public bool PreviewFree = false;       // розробнику: дивитися як без Pro
+        public int SoundClick = 0;             // повторний клік по звуку, що грає: 0 — зупиняє, 1 — заново, 2 — накладає
+        public bool SoundSolo = false;         // новий звук зупиняє попередні
         public int OutBufferMs = 80;           // запас звуку на виході: більше — без хрипіння, менше — менша затримка
         // Натисни й говори
         public bool PushToTalk = false;
@@ -131,7 +133,11 @@ namespace Tembr
                         int hk = 0, vol = 100;
                         if (p.Length > 2) int.TryParse(p[2], out hk);
                         if (p.Length > 3) int.TryParse(p[3], out vol);
-                        list.Add(new Sound { Name = p[0], Path = p[1], Hotkey = hk, Volume = vol });
+                        list.Add(new Sound
+                        {
+                            Name = p[0], Path = p[1], Hotkey = hk, Volume = vol,
+                            Loop = p.Length > 4 && p[4] == "1", Favorite = p.Length > 5 && p[5] == "1", Image = p.Length > 6 ? p[6] : ""
+                        });
                     }
             }
             catch { }
@@ -144,7 +150,8 @@ namespace Tembr
             {
                 Directory.CreateDirectory(FolderPath);
                 var lines = new List<string>();
-                foreach (var s in sounds) lines.Add(s.Name.Replace("|", "/") + "|" + s.Path + "|" + s.Hotkey + "|" + s.Volume);
+                foreach (var s in sounds)
+                    lines.Add(s.Name.Replace("|", "/") + "|" + s.Path + "|" + s.Hotkey + "|" + s.Volume + "|" + (s.Loop ? 1 : 0) + "|" + (s.Favorite ? 1 : 0) + "|" + (s.Image ?? ""));
                 File.WriteAllLines(SoundsPath, lines);
             }
             catch { }
@@ -187,6 +194,12 @@ namespace Tembr
     {
         public string Name, Path;
         public int Hotkey, Volume = 100;
-        public float[] Data;     // завантажується за потреби
+        public bool Loop, Favorite;
+        public string Image = "";    // своя картинка (шлях до файлу); порожньо — автоматична
+        public string Builtin;       // id вбудованого звуку, null — ваш файл
+        public string Cat = "Мої";
+        public bool Pro;
+        public float[] Data;         // завантажується за потреби
+        public bool IsMine => Builtin == null;
     }
 }

@@ -359,7 +359,29 @@ namespace Tembr
     {
         public static float[] Load(string path, int targetSr)
         {
-            using (var br = new BinaryReader(File.OpenRead(path)))
+            using (var fs = File.OpenRead(path)) return Load(fs, targetSr);
+        }
+
+        /// <summary>Перетворює частоту дискретизації (лінійна інтерполяція).</summary>
+        public static float[] Resample(float[] mono, int sr, int targetSr)
+        {
+            if (sr == targetSr || sr <= 0) return mono;
+            int frames = mono.Length;
+            int n = (int)((long)frames * targetSr / sr);
+            var res = new float[n];
+            double step = sr / (double)targetSr;
+            for (int i = 0; i < n; i++)
+            {
+                double p = i * step; int a = (int)p; float t = (float)(p - a);
+                float x0 = mono[Math.Min(a, frames - 1)], x1 = mono[Math.Min(a + 1, frames - 1)];
+                res[i] = x0 + (x1 - x0) * t;
+            }
+            return res;
+        }
+
+        public static float[] Load(Stream stream, int targetSr)
+        {
+            using (var br = new BinaryReader(stream))
             {
                 if (new string(br.ReadChars(4)) != "RIFF") throw new Exception("це не WAV-файл");
                 br.ReadInt32();
@@ -400,17 +422,7 @@ namespace Tembr
                     }
                     mono[f] = sum / ch;
                 }
-                if (sr == targetSr) return mono;
-                int n = (int)((long)frames * targetSr / sr);
-                var res = new float[n];
-                double step = sr / (double)targetSr;
-                for (int i = 0; i < n; i++)
-                {
-                    double p = i * step; int a = (int)p; float t = (float)(p - a);
-                    float x0 = mono[Math.Min(a, frames - 1)], x1 = mono[Math.Min(a + 1, frames - 1)];
-                    res[i] = x0 + (x1 - x0) * t;
-                }
-                return res;
+                return Resample(mono, sr, targetSr);
             }
         }
     }

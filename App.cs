@@ -37,7 +37,7 @@ namespace Tembr
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.W("ЗБІЙ: " + e.ExceptionObject);
             Application.ThreadException += (s, e) => Log.W("ПОМИЛКА: " + e.Exception);
             Voices.AddRange(Settings.LoadVoices());
-            Sounds = Settings.LoadSounds();
+            Sounds = MergeSounds(Settings.LoadSounds());
             foreach (var v in Voices) if (!v.Builtin) v.Cat = "Мої";
             Selected = Voices.Find(v => v.Name == S.VoiceName) ?? Voices[0];
             if (Locked(Selected)) Selected = Voices[0];
@@ -320,12 +320,45 @@ namespace Tembr
         }
 
         // ---------- саундборд ----------
+        /// <summary>Ваші звуки спершу, далі вбудовані (з вашими налаштуваннями: клавіша, гучність, улюблене).</summary>
+        static List<Sound> MergeSounds(List<Sound> saved)
+        {
+            var list = new List<Sound>();
+            foreach (var s in saved) if (!s.Path.StartsWith("builtin:")) list.Add(s);
+            foreach (var b in SoundLib.List())
+            {
+                var s = saved.Find(x => x.Path == b.Path);
+                if (s != null) { b.Hotkey = s.Hotkey; b.Volume = s.Volume; b.Loop = s.Loop; b.Favorite = s.Favorite; }
+                list.Add(b);
+            }
+            return list;
+        }
+
+        public bool Locked(Sound s) => s != null && s.Pro && !License.IsPro;
+        readonly Dictionary<Sound, int> proPlays = new Dictionary<Sound, int>();
+
+        public bool IsPlaying(Sound s) => Host.E.Progress(s) >= 0;
+
         public string PlaySound(Sound s)
         {
             try
             {
-                if (s.Data == null) s.Data = Wav.Load(s.Path, Engine.SR);
-                Host.E.Play(s.Data, s.Volume / 100f * S.SoundVolume / 100f);
+                if (IsPlaying(s))
+                {
+                    if (S.SoundClick == 0) { Host.E.Stop(s); return null; }   // повторний клік зупиняє
+                    if (S.SoundClick == 1) Host.E.Stop(s);                    // починає заново
+                }
+                if (Locked(s))
+                {
+                    int n;
+                    proPlays.TryGetValue(s, out n);
+                    if (n >= 3) { Say("«" + s.Name + "» — Pro-звук. Пробні відтворення закінчились."); return null; }
+                    proPlays[s] = n + 1;
+                    Say("Pro-звук «" + s.Name + "»: пробне відтворення " + (n + 1) + " з 3");
+                }
+                if (S.SoundSolo) Host.E.StopSounds();
+                if (s.Data == null) s.Data = s.Builtin != null ? SoundLib.Data(s.Builtin) : AudioFile.Load(s.Path, Engine.SR);
+                Host.E.Play(s.Data, s.Volume / 100f * S.SoundVolume / 100f, s, s.Loop);
                 return null;
             }
             catch (Exception ex) { return ex.Message; }

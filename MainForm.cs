@@ -42,7 +42,10 @@ namespace Tembr
         Label updLabel; DarkButton updButton;
         Label recLabel; DarkButton recButton;
         Label voiceTitle, bannerText;
-        FlowLayoutPanel soundsPage;
+        Panel soundsPage;
+        SoundGrid soundGrid;
+        string soundCat = "Усі", soundView = "";
+        readonly List<Chip> soundChips = new List<Chip>();
         // права панель
         Control bigAvatar;
         readonly List<Action> layouts = new List<Action>();
@@ -206,7 +209,12 @@ namespace Tembr
             voicesPage.Controls.Add(dock);
             dock.BringToFront();
             OnSize(voicesPage, LayoutVoices);
-            search.TextChanged += (o, e) => { if (currentPage != "Голоси") ShowPage("Голоси"); FillGrid(); };
+            search.TextChanged += (o, e) =>
+            {
+                if (currentPage == "Саундборд") { FillSounds(); return; }      // на саундборді пошук шукає звуки
+                if (currentPage != "Голоси") ShowPage("Голоси");
+                FillGrid();
+            };
 
             // ---- права панель ----
             BuildRight();
@@ -390,6 +398,7 @@ namespace Tembr
             if (toast != null && toast.Visible) toast.BringToFront();
 
             currentPage = name;
+            if (name == "Саундборд") FillSounds();
             right.Visible = name == "Голоси";
             if (pg is FlowLayoutPanel f) FitRows(f);
             foreach (var b in rails) { b.Selected = b.Text == name; b.Invalidate(); }
@@ -689,6 +698,7 @@ namespace Tembr
         void UpdateLicenseUi()
         {
             if (grid != null) FillGrid();       // замочки Pro-голосів залежать від ключа
+            FillSounds();
             if (licStatus == null) return;
             var c = License.Current;
             licBox.Text = S.LicenseKey;
@@ -733,7 +743,7 @@ namespace Tembr
             p.Controls.Add(chart);
             Section(p, "Перегляд");
             ToggleRow(p, "Показати як без Pro", "Бачити замочки й 15-секундну пробу так, як їх бачать звичайні люди", () => S.PreviewFree,
-                v => { S.PreviewFree = v; S.Save(); License.PreviewFree = v; FillGrid(); card?.Invalidate(); });
+                v => { S.PreviewFree = v; S.Save(); License.PreviewFree = v; FillGrid(); FillSounds(); card?.Invalidate(); });
             Section(p, "Бета-версії");
             ToggleRow(p, "Отримувати бета-версії", "Нові збірки приходять вам одразу, ще до того, як їх отримають усі", () => S.Beta, v => { S.Beta = v; S.Save(); app.CheckUpdates(true); });
             if (License.IsDeveloper) BuildDevTools(p);
@@ -1071,78 +1081,234 @@ namespace Tembr
         }
 
         // ---------- саундборд ----------
+        static readonly string[] SoundCats = { "Усі", "Улюблені", "Мої", "Реакції", "Ефекти", "Ігри", "Різне", "Pro" };
+
         void BuildSoundboard()
         {
-            soundsPage = Page("Саундборд");
-            RebuildSounds();
+            soundsPage = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Visible = false };
+            host.Controls.Add(soundsPage);
+            pages["Саундборд"] = soundsPage;
+
+            // верхня панель: додати, зупинити, гучність, як поводитись при повторному кліку
+            var bAdd = new DarkButton { Text = "+ Додати звуки", Primary = true, Font = fRow, BackColor = Theme.Bg };
+            var bStop = new DarkButton { Text = "■ Зупинити всі", Font = fRow, BackColor = Theme.Bg };
+            var volLabel = new Label { Text = "Гучність звуків", Font = fSmall, ForeColor = Theme.Mute, BackColor = Theme.Bg, AutoSize = true };
+            var vol = new Slider { Min = 0, Max = 200, Step = 5, Font = fSmall, BackColor = Theme.Bg };
+            vol.Value = S.SoundVolume;
+            var solo = new Toggle { BackColor = Theme.Bg };
+            solo.Checked = S.SoundSolo;
+            var soloLabel = new Label { Text = "Один звук за раз", Font = fSmall, ForeColor = Theme.Ink, BackColor = Theme.Bg, AutoSize = true };
+            var clickMode = new Segmented(new[] { "Клік зупиняє", "Заново", "Накладає" }) { Font = fSmall, BackColor = Theme.Bg };
+            clickMode.Selected = Math.Max(0, Math.Min(2, S.SoundClick));
+            bAdd.Click += (o, e) => AddSounds();
+            bStop.Click += (o, e) => { app.Host.E.StopSounds(); soundGrid.Invalidate(); };
+            vol.ValueChanged += (o, e) => { S.SoundVolume = vol.Value; S.Save(); };
+            solo.CheckedChanged += (o, e) => { S.SoundSolo = solo.Checked; S.Save(); };
+            clickMode.SelectedChanged += (o, e) => { S.SoundClick = clickMode.Selected; S.Save(); };
+            soundsPage.Controls.AddRange(new Control[] { bAdd, bStop, volLabel, vol, solo, soloLabel, clickMode });
+
+            var chipsBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoSize = false };
+            foreach (var c in SoundCats)
+            {
+                var cc = c;
+                var chip = new Chip { Text = c, Font = fRow, Selected = c == soundCat, Margin = new Padding(0, 0, Px(8), 0) };
+                chip.Size = new Size(TextRenderer.MeasureText(c, fRow).Width + Px(30), Px(34));
+                chip.Click += (o, e) => { soundCat = cc; foreach (var ch in soundChips) { ch.Selected = ch.Text == cc; ch.Invalidate(); } FillSounds(); };
+                soundChips.Add(chip);
+                chipsBar.Controls.Add(chip);
+            }
+            soundsPage.Controls.Add(chipsBar);
+
+            soundGrid = new SoundGrid
+            {
+                Font = fSmall, TileW = Px(122), TileH = Px(162), Gap = Px(10), GapY = Px(6), BottomPad = Px(150), BarW = Px(10), Step = Px(130),
+                Progress = snd => app.Host.E.Progress(snd)
+            };
+            soundGrid.SoundClick += snd =>
+            {
+                var err = app.PlaySound(snd);
+                if (err != null) Msg("Не вдалося відтворити «" + snd.Name + "»: " + err);
+                soundGrid.Forget(snd);      // після першого відтворення зʼявляється хвиля звуку на картинці
+                soundGrid.Playing();
+            };
+            soundGrid.SoundMenu += (snd, pt) => SoundMenu(snd, pt);
+            soundGrid.AddClick += () => AddSounds();
+            // перетягніть звукові файли прямо у вікно
+            DragEventHandler enter = (o, e) =>
+            {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                e.Effect = files != null && Array.Exists(files, AudioFile.Supported) ? DragDropEffects.Copy : DragDropEffects.None;
+            };
+            DragEventHandler drop = (o, e) =>
+            {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null) AddSoundFiles(files);
+            };
+            soundGrid.DragEnter += enter; soundGrid.DragDrop += drop;
+            soundsPage.AllowDrop = true; soundsPage.DragEnter += enter; soundsPage.DragDrop += drop;
+            soundsPage.Controls.Add(soundGrid);
+
+            OnSize(soundsPage, () =>
+            {
+                int pad = Px(20), w = soundsPage.ClientSize.Width - pad * 2, y = Px(16);
+                bAdd.SetBounds(pad, y, Px(170), Px(40));
+                bStop.SetBounds(bAdd.Right + Px(10), y, Px(160), Px(40));
+                int x = bStop.Right + Px(24);
+                volLabel.Location = new Point(x, y - Px(2));
+                vol.SetBounds(x, y + Px(14), Px(170), Px(28));
+                x = vol.Right + Px(24);
+                solo.SetBounds(x, y + Px(8), Px(46), Px(24));
+                soloLabel.Location = new Point(solo.Right + Px(8), y + Px(11));
+                x = soloLabel.Right + Px(24);
+                clickMode.SetBounds(x, y + Px(4), Math.Max(Px(240), Math.Min(Px(330), pad + w - x)), Px(34));
+                clickMode.Visible = x + Px(240) <= pad + w;
+                y += Px(56);
+                chipsBar.SetBounds(pad, y, w, Px(38));
+                y += Px(50);
+                soundGrid.SetBounds(pad, y, w + Px(8), Math.Max(Px(100), soundsPage.ClientSize.Height - y));
+            });
+            FillSounds();
         }
 
-        void RebuildSounds()
+        void FillSounds()
         {
-            var p = soundsPage;
-            p.SuspendLayout();
-            foreach (Control c in p.Controls) c.Dispose();
-            p.Controls.Clear();
-            Section(p, "Саундборд");
-            InfoText(p, "Звуки чують інші гравці так само, як ваш голос. Підтримуються WAV-файли. Кожному звуку можна призначити гарячу клавішу.");
-            var bar = new Panel { Height = Px(52), BackColor = Theme.Bg, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
-            var bAdd = new DarkButton { Text = "+ Додати звуки", Primary = true, Font = fRow, BackColor = Theme.Bg };
-            var bStop = new DarkButton { Text = "Зупинити всі", Font = fRow, BackColor = Theme.Bg };
-            bar.Controls.Add(bAdd); bar.Controls.Add(bStop);
-            bar.Resize += (o, e) => { bAdd.SetBounds(0, Px(6), Px(190), Px(40)); bStop.SetBounds(Px(200), Px(6), Px(170), Px(40)); };
-            bAdd.Click += (o, e) => AddSounds();
-            bStop.Click += (o, e) => app.Host.E.StopSounds();
-            p.Controls.Add(bar);
-            SliderRow(p, "Загальна гучність звуків", null, 0, 200, () => S.SoundVolume, v => { S.SoundVolume = v; S.Save(); });
-            if (app.Sounds.Count > 0) Section(p, "Ваші звуки");
-            foreach (var snd in app.Sounds)
+            if (soundGrid == null) return;
+            string q = currentPage == "Саундборд" ? search.Text.Trim().ToLowerInvariant() : "";
+            string view = soundCat + "|" + q;
+            bool reset = view != soundView;
+            soundView = view;
+            var list = new List<SoundGrid.Item>();
+            foreach (var s in app.Sounds)
             {
-                var s = snd;
-                var row = new Panel { Height = Px(64), BackColor = Theme.Card, Margin = new Padding(Px(12), Px(3), Px(12), Px(3)) };
-                var name = new Label { Text = s.Name, Font = fRow, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };
-                var play = new DarkButton { Text = "▶", Primary = true, Font = fRow, BackColor = Theme.Card };
-                var hk = new HotkeyBox { Font = fSmall, Combo = s.Hotkey, BackColor = Theme.Card, Busy = app.BusyHotkeys.Contains(200 + app.Sounds.IndexOf(s)) };
-                var vol = new Slider { Min = 0, Max = 200, Step = 5, Font = fSmall, BackColor = Theme.Card };
-                vol.Value = s.Volume;
-                var del = new DarkButton { Text = "Видалити", Font = fSmall, BackColor = Theme.Card };
-                row.Controls.AddRange(new Control[] { play, name, hk, vol, del });
-                row.Resize += (o, e) =>
+                if (q.Length > 0 && s.Name.ToLowerInvariant().IndexOf(q) < 0) continue;
+                if (q.Length == 0 && soundCat != "Усі")
                 {
-                    int h = row.Height;
-                    play.SetBounds(Px(12), (h - Px(40)) / 2, Px(44), Px(40));
-                    del.SetBounds(row.Width - Px(112), (h - Px(34)) / 2, Px(100), Px(34));
-                    vol.SetBounds(del.Left - Px(190), (h - Px(30)) / 2, Px(180), Px(30));
-                    hk.SetBounds(vol.Left - Px(230), (h - Px(34)) / 2, Px(220), Px(34));
-                    name.SetBounds(Px(68), 0, Math.Max(Px(60), hk.Left - Px(80)), h);
-                };
-                play.Click += (o, e) => { var err = app.PlaySound(s); if (err != null) Msg("Не вдалося відтворити «" + s.Name + "»: " + err); };
-                hk.CaptureChanged += (o, e) => app.SuspendHotkeys(hk.Capturing);
-                hk.ComboChanged += (o, e) => { s.Hotkey = hk.Combo; app.SaveSounds(); hk.Busy = app.BusyHotkeys.Contains(200 + app.Sounds.IndexOf(s)); hk.Invalidate(); };
-                vol.ValueChanged += (o, e) => { s.Volume = vol.Value; Settings.SaveSounds(app.Sounds); };
-                del.Click += (o, e) => { app.Sounds.Remove(s); app.SaveSounds(); RebuildSounds(); };
-                p.Controls.Add(row);
+                    bool ok = soundCat == "Улюблені" ? s.Favorite : soundCat == "Мої" ? s.IsMine : soundCat == "Pro" ? s.Pro : s.Cat == soundCat;
+                    if (!ok) continue;
+                }
+                list.Add(new SoundGrid.Item
+                {
+                    S = s, Locked = app.Locked(s),
+                    Sub = s.Hotkey != 0 ? "⌨ " + Hotkeys.Text(s.Hotkey) : s.IsMine ? "ваш звук" : s.Pro ? "Pro · Тембр" : "Тембр"
+                });
             }
-            p.ResumeLayout();
-            FitRows(p);
+            if (q.Length == 0 && (soundCat == "Усі" || soundCat == "Мої")) list.Insert(0, new SoundGrid.Item { IsAdd = true });
+            soundGrid.EmptyText = soundCat == "Улюблені" ? "Тут зʼявляться звуки, які ви позначите сердечком (правий клік → В улюблені)." : "Нічого не знайдено.";
+            soundGrid.SetItems(list, reset);
+        }
+
+        /// <summary>Меню звуку по правому кліку.</summary>
+        void SoundMenu(Sound s, Point screen)
+        {
+            var m = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), Font = fRow, ShowImageMargin = true, BackColor = Color.FromArgb(28, 30, 40) };
+            bool playing = app.IsPlaying(s);
+            m.Items.Add(playing ? "■  Зупинити" : "▶  Відтворити", null, (o, e) =>
+            {
+                if (playing) app.Host.E.Stop(s);
+                else { var err = app.PlaySound(s); if (err != null) Msg("Не вдалося відтворити: " + err); }
+                soundGrid.Playing();
+            });
+            m.Items.Add("⌨  Гаряча клавіша…", null, (o, e) => SoundHotkey(s));
+            var vol = new ToolStripMenuItem("🔊  Гучність: " + s.Volume + "%");
+            foreach (int v in new[] { 25, 50, 75, 100, 125, 150, 200 })
+            {
+                int vv = v;
+                var it = new ToolStripMenuItem(v + "%") { Checked = s.Volume == v };
+                it.Click += (o, e) => { s.Volume = vv; app.SaveSounds(); };
+                vol.DropDownItems.Add(it);
+            }
+            vol.DropDown.Renderer = new DarkMenuRenderer();
+            m.Items.Add(vol);
+            var loop = new ToolStripMenuItem("↻  Повторювати по колу") { Checked = s.Loop };
+            loop.Click += (o, e) => { s.Loop = !s.Loop; app.SaveSounds(); FillSounds(); };
+            m.Items.Add(loop);
+            var fav = new ToolStripMenuItem("♥  В улюблені") { Checked = s.Favorite };
+            fav.Click += (o, e) => { s.Favorite = !s.Favorite; app.SaveSounds(); FillSounds(); };
+            m.Items.Add(fav);
+            if (s.IsMine)
+            {
+                m.Items.Add(new ToolStripSeparator());
+                m.Items.Add("🖼  Змінити картинку…", null, (o, e) =>
+                {
+                    using (var dlg = new OpenFileDialog { Filter = "Картинки|*.png;*.jpg;*.jpeg;*.bmp;*.gif", Title = "Картинка для звуку" })
+                        if (dlg.ShowDialog(this) == DialogResult.OK) { s.Image = dlg.FileName; app.SaveSounds(); soundGrid.Forget(s); }
+                });
+                if (!string.IsNullOrEmpty(s.Image))
+                    m.Items.Add("Прибрати картинку", null, (o, e) => { s.Image = ""; app.SaveSounds(); soundGrid.Forget(s); });
+                m.Items.Add("✎  Перейменувати…", null, (o, e) =>
+                {
+                    var n = Prompt("Нова назва звуку", s.Name);
+                    if (!string.IsNullOrWhiteSpace(n)) { s.Name = n.Trim(); app.SaveSounds(); FillSounds(); }
+                });
+                m.Items.Add("📁  Показати файл", null, (o, e) => { try { Process.Start("explorer.exe", "/select,\"" + s.Path + "\""); } catch { } });
+                m.Items.Add("🗑  Видалити", null, (o, e) =>
+                {
+                    app.Host.E.Stop(s);
+                    app.Sounds.Remove(s); app.SaveSounds(); soundGrid.Forget(s); FillSounds();
+                });
+            }
+            m.Closed += (o, e) => BeginInvoke(new Action(() => m.Dispose()));
+            m.Show(screen);
+        }
+
+        /// <summary>Вікно призначення гарячої клавіші звуку.</summary>
+        void SoundHotkey(Sound s)
+        {
+            using (var f = new Form
+            {
+                Text = "Гаряча клавіша — " + s.Name, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                StartPosition = FormStartPosition.CenterParent, BackColor = Theme.Bg, ForeColor = Theme.Ink, Font = fRow, ClientSize = new Size(Px(420), Px(170))
+            })
+            {
+                var l = new Label { Text = "Натисніть поле й потім потрібне поєднання клавіш:", AutoSize = false, Bounds = new Rectangle(Px(16), Px(14), Px(388), Px(24)) };
+                var hk = new HotkeyBox { Font = fRow, Combo = s.Hotkey, BackColor = Theme.Bg, Bounds = new Rectangle(Px(16), Px(46), Px(388), Px(40)) };
+                hk.CaptureChanged += (o, e) => app.SuspendHotkeys(hk.Capturing);
+                var ok = new DarkButton { Text = "Зберегти", Primary = true, Font = fRow, BackColor = Theme.Bg, Bounds = new Rectangle(Px(16), Px(108), Px(130), Px(40)) };
+                var clear = new DarkButton { Text = "Прибрати", Font = fRow, BackColor = Theme.Bg, Bounds = new Rectangle(Px(156), Px(108), Px(120), Px(40)) };
+                ok.Click += (o, e) => { s.Hotkey = hk.Combo; f.DialogResult = DialogResult.OK; };
+                clear.Click += (o, e) => { s.Hotkey = 0; f.DialogResult = DialogResult.OK; };
+                f.Controls.AddRange(new Control[] { l, hk, ok, clear });
+                f.FormClosed += (o, e) => app.SuspendHotkeys(false);
+                if (f.ShowDialog(this) == DialogResult.OK)
+                {
+                    app.SaveSounds();
+                    if (s.Hotkey != 0 && app.BusyHotkeys.Contains(200 + app.Sounds.IndexOf(s)))
+                        Msg("Це поєднання вже зайняте іншою програмою. Виберіть інше.");
+                    FillSounds();
+                }
+            }
         }
 
         void AddSounds()
         {
-            using (var dlg = new OpenFileDialog { Filter = "Звукові файли WAV|*.wav", Multiselect = true, Title = "Додати звуки" })
+            using (var dlg = new OpenFileDialog { Filter = AudioFile.Filter, Multiselect = true, Title = "Додати звуки" })
+                if (dlg.ShowDialog(this) == DialogResult.OK) AddSoundFiles(dlg.FileNames);
+        }
+
+        void AddSoundFiles(string[] files)
+        {
+            var errors = new List<string>();
+            Cursor = Cursors.WaitCursor;
+            int added = 0;
+            try
             {
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                foreach (var f in dlg.FileNames)
+                foreach (var f in files)
                 {
+                    if (!AudioFile.Supported(f)) continue;
+                    if (app.Sounds.Exists(x => string.Equals(x.Path, f, StringComparison.OrdinalIgnoreCase))) continue;
                     try
                     {
-                        var data = Wav.Load(f, Engine.SR);
-                        app.Sounds.Add(new Sound { Name = Path.GetFileNameWithoutExtension(f), Path = f, Data = data });
+                        var data = AudioFile.Load(f, Engine.SR);
+                        app.Sounds.Insert(added, new Sound { Name = Path.GetFileNameWithoutExtension(f), Path = f, Data = data });
+                        added++;
                     }
-                    catch (Exception ex) { Msg("Файл «" + Path.GetFileName(f) + "» не підходить: " + ex.Message); }
+                    catch (Exception ex) { errors.Add(Path.GetFileName(f) + ": " + ex.Message); }
                 }
-                app.SaveSounds();
-                RebuildSounds();
             }
+            finally { Cursor = Cursors.Default; }
+            if (added > 0) { app.SaveSounds(); soundCat = "Мої"; foreach (var ch in soundChips) { ch.Selected = ch.Text == "Мої"; ch.Invalidate(); } }
+            FillSounds();
+            if (errors.Count > 0) Msg("Не вдалося додати:\n" + string.Join("\n", errors));
         }
 
         // ---------- пристрої ----------
