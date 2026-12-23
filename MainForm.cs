@@ -1096,6 +1096,15 @@ namespace Tembr
             // верхня панель: додати, зупинити, гучність, як поводитись при повторному кліку
             var bAdd = new DarkButton { Text = "+ Додати звуки", Primary = true, Font = fRow, BackColor = Theme.Bg };
             var bStop = new DarkButton { Text = "■ Зупинити всі", Font = fRow, BackColor = Theme.Bg };
+            var bMore = new DarkButton { Text = "Ще ▾", Font = fRow, BackColor = Theme.Bg };
+            bMore.Click += (o, e) =>
+            {
+                var m = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), Font = fRow };
+                m.Items.Add("📁  Додати цілу папку…", null, (a, b) => AddSoundFolder());
+                m.Items.Add("📦  Імпорт набору звуків…", null, (a, b) => ImportSoundPack());
+                m.Closed += (a, b) => BeginInvoke(new Action(() => m.Dispose()));
+                m.Show(bMore, new Point(0, bMore.Height));
+            };
             var volLabel = new Label { Text = "Гучність звуків", Font = fSmall, ForeColor = Theme.Mute, BackColor = Theme.Bg, AutoSize = true };
             var vol = new Slider { Min = 0, Max = 200, Step = 5, Font = fSmall, BackColor = Theme.Bg };
             vol.Value = S.SoundVolume;
@@ -1109,18 +1118,11 @@ namespace Tembr
             vol.ValueChanged += (o, e) => { S.SoundVolume = vol.Value; S.Save(); };
             solo.CheckedChanged += (o, e) => { S.SoundSolo = solo.Checked; S.Save(); };
             clickMode.SelectedChanged += (o, e) => { S.SoundClick = clickMode.Selected; S.Save(); };
-            soundsPage.Controls.AddRange(new Control[] { bAdd, bStop, volLabel, vol, solo, soloLabel, clickMode });
+            soundsPage.Controls.AddRange(new Control[] { bAdd, bStop, bMore, volLabel, vol, solo, soloLabel, clickMode });
 
-            var chipsBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoSize = false };
-            foreach (var c in SoundCats)
-            {
-                var cc = c;
-                var chip = new Chip { Text = c, Font = fRow, Selected = c == soundCat, Margin = new Padding(0, 0, Px(8), 0) };
-                chip.Size = new Size(TextRenderer.MeasureText(c, fRow).Width + Px(30), Px(34));
-                chip.Click += (o, e) => { soundCat = cc; foreach (var ch in soundChips) { ch.Selected = ch.Text == cc; ch.Invalidate(); } FillSounds(); };
-                soundChips.Add(chip);
-                chipsBar.Controls.Add(chip);
-            }
+            soundChipsBar = new FlowLayoutPanel { BackColor = Theme.Bg, WrapContents = false, AutoSize = false };
+            var chipsBar = soundChipsBar;
+            RebuildSoundChips();
             soundsPage.Controls.Add(chipsBar);
 
             soundGrid = new SoundGrid
@@ -1157,7 +1159,8 @@ namespace Tembr
                 int pad = Px(20), w = soundsPage.ClientSize.Width - pad * 2, y = Px(16);
                 bAdd.SetBounds(pad, y, Px(170), Px(40));
                 bStop.SetBounds(bAdd.Right + Px(10), y, Px(160), Px(40));
-                int x = bStop.Right + Px(24);
+                bMore.SetBounds(bStop.Right + Px(10), y, Px(84), Px(40));
+                int x = bMore.Right + Px(24);
                 volLabel.Location = new Point(x, y - Px(2));
                 vol.SetBounds(x, y + Px(14), Px(170), Px(28));
                 x = vol.Right + Px(24);
@@ -1174,6 +1177,31 @@ namespace Tembr
             FillSounds();
         }
 
+        FlowLayoutPanel soundChipsBar;
+
+        /// <summary>Категорії саундборду: стандартні + ті, що прийшли з ваших наборів (напр. «Меми»).</summary>
+        void RebuildSoundChips()
+        {
+            var cats = new List<string>(SoundCats);
+            foreach (var s in app.Sounds)
+                if (s.IsMine && !string.IsNullOrEmpty(s.Cat) && !cats.Contains(s.Cat)) cats.Insert(3, s.Cat);
+            if (!cats.Contains(soundCat)) soundCat = "Усі";
+            soundChipsBar.SuspendLayout();
+            foreach (Control c in soundChipsBar.Controls) c.Dispose();
+            soundChipsBar.Controls.Clear();
+            soundChips.Clear();
+            foreach (var c in cats)
+            {
+                var cc = c;
+                var chip = new Chip { Text = c, Font = fRow, Selected = c == soundCat, Margin = new Padding(0, 0, Px(8), 0) };
+                chip.Size = new Size(TextRenderer.MeasureText(c, fRow).Width + Px(30), Px(34));
+                chip.Click += (o, e) => { soundCat = cc; foreach (var ch in soundChips) { ch.Selected = ch.Text == cc; ch.Invalidate(); } FillSounds(); };
+                soundChips.Add(chip);
+                soundChipsBar.Controls.Add(chip);
+            }
+            soundChipsBar.ResumeLayout();
+        }
+
         void FillSounds()
         {
             if (soundGrid == null) return;
@@ -1188,6 +1216,7 @@ namespace Tembr
                 if (q.Length == 0 && soundCat != "Усі")
                 {
                     bool ok = soundCat == "Улюблені" ? s.Favorite : soundCat == "Мої" ? s.IsMine : soundCat == "Pro" ? s.Pro : s.Cat == soundCat;
+                    if (!ok && soundCat == "Мої" && s.IsMine) ok = true;
                     if (!ok) continue;
                 }
                 list.Add(new SoundGrid.Item
@@ -1289,6 +1318,80 @@ namespace Tembr
                 if (dlg.ShowDialog(this) == DialogResult.OK) AddSoundFiles(dlg.FileNames);
         }
 
+        void AddSoundFolder()
+        {
+            using (var dlg = new FolderBrowserDialog { Description = "Папка зі звуками (усі MP3, WAV, M4A, FLAC усередині, разом із підпапками)" })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                string[] files;
+                try { files = Directory.GetFiles(dlg.SelectedPath, "*.*", SearchOption.AllDirectories); }
+                catch (Exception ex) { Msg("Не вдалося прочитати папку: " + ex.Message); return; }
+                files = Array.FindAll(files, AudioFile.Supported);
+                if (files.Length == 0) { Msg("У цій папці немає звуків MP3, WAV, M4A чи FLAC."); return; }
+                AddSoundFiles(files);
+            }
+        }
+
+        /// <summary>
+        /// Набір звуків — zip-файл: звуки, картинки і pack.txt з рядками «файл|назва|категорія|картинка».
+        /// Розпаковується у %AppData%\Tembr\Набори і додається до «Моїх» звуків.
+        /// </summary>
+        void ImportSoundPack()
+        {
+            using (var dlg = new OpenFileDialog { Filter = "Набір звуків Тембру|*.zip", Title = "Імпорт набору звуків" })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                Cursor = Cursors.WaitCursor;
+                int added = 0;
+                var errors = new List<string>();
+                try
+                {
+                    string dir = Path.Combine(Settings.FolderPath, "Набори", Path.GetFileNameWithoutExtension(dlg.FileName));
+                    Directory.CreateDirectory(dir);
+                    using (var zip = System.IO.Compression.ZipFile.OpenRead(dlg.FileName))
+                    {
+                        foreach (var e in zip.Entries)
+                        {
+                            if (e.FullName.EndsWith("/") || e.FullName.Contains("..")) continue;
+                            string target = Path.Combine(dir, e.FullName.Replace('/', Path.DirectorySeparatorChar));
+                            Directory.CreateDirectory(Path.GetDirectoryName(target));
+                            using (var src = e.Open()) using (var dst = File.Create(target)) src.CopyTo(dst);
+                        }
+                    }
+                    var list = new List<string[]>();
+                    string index = Path.Combine(dir, "pack.txt");
+                    if (File.Exists(index))
+                        foreach (var line in File.ReadAllLines(index, System.Text.Encoding.UTF8))
+                        {
+                            var p = line.TrimStart('\uFEFF').Split('|');
+                            if (p.Length >= 1 && p[0].Trim().Length > 0) list.Add(p);
+                        }
+                    else
+                        foreach (var f in Directory.GetFiles(dir, "*.*", SearchOption.AllDirectories))
+                            if (AudioFile.Supported(f)) list.Add(new[] { f.Substring(dir.Length + 1) });
+                    foreach (var p in list)
+                    {
+                        string file = Path.Combine(dir, p[0].Trim());
+                        if (!File.Exists(file) || app.Sounds.Exists(x => string.Equals(x.Path, file, StringComparison.OrdinalIgnoreCase))) continue;
+                        string img = p.Length > 3 && p[3].Trim().Length > 0 ? Path.Combine(dir, p[3].Trim()) : "";
+                        app.Sounds.Insert(added, new Sound
+                        {
+                            Name = p.Length > 1 && p[1].Trim().Length > 0 ? p[1].Trim() : Path.GetFileNameWithoutExtension(file),
+                            Path = file, Cat = p.Length > 2 && p[2].Trim().Length > 0 ? p[2].Trim() : "Мої",
+                            Image = File.Exists(img) ? img : ""
+                        });
+                        added++;
+                    }
+                }
+                catch (Exception ex) { errors.Add(ex.Message); }
+                finally { Cursor = Cursors.Default; }
+                if (added > 0) app.SaveSounds();
+                RebuildSoundChips();
+                FillSounds();
+                Msg(errors.Count > 0 ? "Не вдалося імпортувати набір: " + string.Join("; ", errors) : "Додано звуків: " + added + ".");
+            }
+        }
+
         void AddSoundFiles(string[] files)
         {
             var errors = new List<string>();
@@ -1310,7 +1413,7 @@ namespace Tembr
                 }
             }
             finally { Cursor = Cursors.Default; }
-            if (added > 0) { app.SaveSounds(); soundCat = "Мої"; foreach (var ch in soundChips) { ch.Selected = ch.Text == "Мої"; ch.Invalidate(); } }
+            if (added > 0) { app.SaveSounds(); soundCat = "Мої"; RebuildSoundChips(); }
             FillSounds();
             if (errors.Count > 0) Msg("Не вдалося додати:\n" + string.Join("\n", errors));
         }

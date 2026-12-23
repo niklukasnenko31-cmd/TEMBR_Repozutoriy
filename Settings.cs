@@ -136,7 +136,8 @@ namespace Tembr
                         list.Add(new Sound
                         {
                             Name = p[0], Path = p[1], Hotkey = hk, Volume = vol,
-                            Loop = p.Length > 4 && p[4] == "1", Favorite = p.Length > 5 && p[5] == "1", Image = p.Length > 6 ? p[6] : ""
+                            Loop = p.Length > 4 && p[4] == "1", Favorite = p.Length > 5 && p[5] == "1", Image = p.Length > 6 ? p[6] : "",
+                            Cat = p.Length > 7 && p[7].Length > 0 ? p[7] : "Мої"
                         });
                     }
             }
@@ -151,7 +152,7 @@ namespace Tembr
                 Directory.CreateDirectory(FolderPath);
                 var lines = new List<string>();
                 foreach (var s in sounds)
-                    lines.Add(s.Name.Replace("|", "/") + "|" + s.Path + "|" + s.Hotkey + "|" + s.Volume + "|" + (s.Loop ? 1 : 0) + "|" + (s.Favorite ? 1 : 0) + "|" + (s.Image ?? ""));
+                    lines.Add(s.Name.Replace("|", "/") + "|" + s.Path + "|" + s.Hotkey + "|" + s.Volume + "|" + (s.Loop ? 1 : 0) + "|" + (s.Favorite ? 1 : 0) + "|" + (s.Image ?? "") + "|" + (s.Cat ?? "Мої").Replace("|", "/"));
                 File.WriteAllLines(SoundsPath, lines);
             }
             catch { }

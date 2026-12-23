@@ -98,7 +98,7 @@ namespace Tembr
             RaiseState();
         }
 
-        int watchT, restartAt, lastSilenceFix;
+        int watchT, restartAt, lastSilenceFix, lastProblems;
         string pendingWhy, deviceSig;
 
         /// <summary>Перезапустити звук трохи згодом (після сну, зміни пристроїв).</summary>
@@ -128,6 +128,12 @@ namespace Tembr
             watchT = 0;
             int now = Environment.TickCount;
             string why = null;
+            int probs = Host.E.Resets + Host.E.Errors;
+            if (probs != lastProblems)
+            {
+                Log.W("Обробка звуку збилася й сама відновилася (" + Host.E.Resets + " скидань, " + Host.E.Errors + " помилок): " + Host.E.LastProblem);
+                lastProblems = probs;
+            }
             if (restartAt != 0 && unchecked(now - restartAt) >= 0) { restartAt = 0; why = pendingWhy; }
             else if (unchecked(now - Host.StartedAt) < 3000) return;
             else if (!Host.Running || unchecked(now - Host.LastData) > 1500) why = "мікрофон мовчить";
@@ -140,6 +146,7 @@ namespace Tembr
             if (why == null) return;
             Host.Restarts++;
             Log.W("Сторож: " + why + ", перезапускаю звук (спроба " + Host.Restarts + ")");
+            Host.E.RequestReset();
             Host.Start(S);
             if (!Host.Running) Host.StartedAt = Environment.TickCount;   // наступна спроба — через 3 с
             RaiseState();
@@ -147,6 +154,7 @@ namespace Tembr
 
         public void RestartAudio()
         {
+            Host.E.RequestReset();
             Host.Start(S);
             RaiseState();
         }

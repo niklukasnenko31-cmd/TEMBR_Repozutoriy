@@ -124,7 +124,7 @@ namespace Tembr
 
         /// <summary>Найпопулярніші голоси — завжди на початку, саме в такому порядку.</summary>
         public static readonly string[] Popular =
-            { "Чистий мікрофон", "Свій тон", "Глибокий", "Монстр", "Бурундук", "Собор", "Печера", "Мегафон", "Рація", "Диктор", "Вокзал" };
+            { "Чистий мікрофон", "Глибокий тон", "Монстр", "Бурундук", "Собор", "Печера", "Мегафон", "Рація", "Диктор", "Вокзал" };
 
         /// <summary>Вбудовані голоси: спершу популярні, далі безкоштовні, потім Pro.</summary>
         public static List<Voice> Ordered()
@@ -155,10 +155,7 @@ namespace Tembr
         {
             B("Люди", "mic", "Чистий мікрофон", v => { }),
             // як «Custom Pitch»: один повзунок «Тон» 0…100, 50 — ваш голос
-            B("Люди", "tone", "Свій тон", v => { v.Tone = 35; v.Knobs = "Tone:Тон"; }),
-            // один «Глибокий» замість Нижчого, Велетня й Титана: глибину й решту крутять повзунками
-            B("Глибокі", "deep", "Глибокий", v => { v.Pitch = -4; v.Formant = -2; v.Bass = 3; v.Room = 0.8f;
-                v.Knobs = "Pitch:Глибина;Formant:Розмір голосу;Bass:Баси;Distort:Хрип;Reverb:Луна"; }),
+            B("Глибокі", "deep", "Глибокий тон", v => { v.Tone = 30; v.Knobs = "Tone:Тон"; }),
             B("Люди", "announcer", "Диктор", v => { v.Pitch = -2; v.Formant = -1; v.Bass = 4; v.Treble = 2; v.Reverb = 0.12f; v.Room = 0.4f; }),
             B("Люди", "old", "Дідусь", v => { v.Pitch = -2; v.Formant = -1; v.Tremolo = 0.18f; v.HighCut = 5000; }),
             B("Високі", "up", "Вищий", v => { v.Pitch = 4; v.Formant = 3; }),
@@ -292,8 +289,13 @@ namespace Tembr
             float y = b0 * x + z1;
             z1 = b1 * x - a1 * y + z2;
             z2 = b2 * x - a2 * y;
+            // наддрібні числа після гучного звуку й тиші дуже гальмують процесор — обнуляємо їх
+            if (z1 > -1e-18f && z1 < 1e-18f) z1 = 0;
+            if (z2 > -1e-18f && z2 < 1e-18f) z2 = 0;
             return y;
         }
+
+        public void Clear() { z1 = z2 = 0; }
     }
 
     /// <summary>
@@ -395,6 +397,7 @@ namespace Tembr
             if (best <= 0) return;
             float a = cmn[best - 1], b = cmn[best], c = cmn[best + 1], den = a - 2 * b + c;
             double est = (best + (Math.Abs(den) > 1e-12f ? 0.5 * (a - c) / den : 0)) * 4;
+            if (!(est >= 80 && est <= 900)) return;          // збій визначення (у т.ч. «не число») — ігноруємо
             T = prevVoiced ? 0.5 * est + 0.5 * T : est;
             // середня висота голосу: спершу просте середнє, далі повільно, без «стрибків» через октаву
             double lf = Math.Log(48000 / est);
@@ -407,8 +410,15 @@ namespace Tembr
         void Synth()
         {
             long limit = inPos - HMax - 2;          // далі вхідного звуку ще немає
+            if (!(T >= 80 && T <= 900)) T = 240;
+            if (double.IsNaN(nextMark) || double.IsNaN(ts) || nextMark < limit - N / 2 || ts < limit - N / 2)
+            {
+                nextMark = ts = limit; mCount = 0;    // щось збилося — починаємо розмітку заново, без зависання
+            }
+            int guard = 0;
             while (nextMark <= limit)
             {
+                if (++guard > 4096) { nextMark = limit + 240; break; }
                 int k = (mHead + mCount) % 64;
                 if (mCount == 64) { mHead = (mHead + 1) % 64; mCount--; k = (mHead + mCount) % 64; }
                 mPos[k] = nextMark; mT[k] = T; mV[k] = voiced; mCount++;
@@ -441,6 +451,8 @@ namespace Tembr
                     step = tp / a; h = tp / Beta;
                 }
                 else { step = 240; h = 240 / Beta; }    // шиплячі й тиша: без зміни висоти
+                if (!(step >= 16 && step <= 4096)) step = 240;      // «не число» чи нуль тут означали б вічний цикл
+                if (!(h >= 8 && h <= 8192)) h = 240;
                 double hout = Math.Min(HMax, h);
                 if (hout * Beta > HMax) hout = HMax / Beta;
                 int hi = (int)hout;
@@ -640,7 +652,8 @@ namespace Tembr
         readonly float[] buf;
         int pos;
         public Delay(int len) { buf = new float[len]; }
-        public void Push(float x) { buf[pos] = x; pos = (pos + 1) % buf.Length; }
+        public void Push(float x) { if (x > -1e-18f && x < 1e-18f) x = 0; buf[pos] = x; pos = (pos + 1) % buf.Length; }
+        public void Clear() { Array.Clear(buf, 0, buf.Length); }
         public float Tap(float samples)
         {
             float p = pos - 1 - samples;
@@ -676,6 +689,7 @@ namespace Tembr
                 var b = comb[i];
                 float y = b[ci[i]];
                 store[i] = y * (1 - Damp) + store[i] * Damp;
+                if (store[i] > -1e-18f && store[i] < 1e-18f) store[i] = 0;
                 b[ci[i]] = inp + store[i] * fb;
                 ci[i] = (ci[i] + 1) % b.Length;
                 outp += y;
@@ -689,6 +703,13 @@ namespace Tembr
                 outp = bo - outp;
             }
             return outp;
+        }
+
+        public void Clear()
+        {
+            foreach (var b in comb) Array.Clear(b, 0, b.Length);
+            foreach (var b in ap) Array.Clear(b, 0, b.Length);
+            Array.Clear(store, 0, store.Length);
         }
     }
 
@@ -784,8 +805,45 @@ namespace Tembr
 
         public void StopSounds() { lock (gate) playing.Clear(); }
 
+        // ---------- самовідновлення ----------
+        volatile bool resetRequested;
+        public volatile int Resets, Errors;          // скільки разів обробка «збивалася» і скидалася
+        public volatile string LastProblem = "";
+        int deadMs;                                  // скільки мс голос є, а на виході тиша
+
+        /// <summary>Попросити скинути весь стан обробки (з будь-якого потоку).</summary>
+        public void RequestReset() { resetRequested = true; }
+
+        /// <summary>Скидає стан усіх фільтрів, луни, реверберації й зміни висоти. Налаштування голосу не змінюються.</summary>
+        void ResetState()
+        {
+            spec = null; psola = null; psola2 = null; psolaOn = harmOn = false; psolaVoice = "";
+            crushHold = envWah = svfLow = svfBand = envBreath = 0; crushCount = 0;
+            breathHp.Clear(); breathLp.Clear();
+            hp.Clear(); lp.Clear(); ls.Clear(); hs.Clear(); hp2.Clear(); dc.Clear();
+            chorus.Clear(); echo.Clear(); reverb.Clear();
+            gateGain = 0; limGain = 1; flPrev = 0; deadMs = 0;
+            version = -1;
+        }
+
         /// <summary>Обробляє блок з мікрофона й повертає блок для віртуального мікрофона.</summary>
         public void Process(short[] input, short[] output, bool pttOpen)
+        {
+            try
+            {
+                if (resetRequested) { resetRequested = false; ResetState(); }
+                ProcessCore(input, output, pttOpen);
+            }
+            catch (Exception ex)
+            {
+                // помилка в обробці не повинна «вбивати» звук до перезапуску програми
+                Errors++; LastProblem = ex.GetType().Name + ": " + ex.Message + " @ " + (ex.StackTrace ?? "").Split('\n')[0].Trim();
+                try { ResetState(); } catch { }
+                Array.Clear(output, 0, output.Length);
+            }
+        }
+
+        void ProcessCore(short[] input, short[] output, bool pttOpen)
         {
             int n = input.Length;
             if (work.Length != n) work = new float[n];
@@ -805,9 +863,13 @@ namespace Tembr
                 {
                     float target = Math.Abs(x[i]) > th ? 1 : 0;
                     gateGain += (target - gateGain) * (target > gateGain ? 0.02f : 0.0004f);
+                    if (gateGain < 1e-6f) gateGain = 0;
                     x[i] *= gateGain;
                 }
             }
+
+            float peakDsp = 0;
+            for (int i = 0; i < n; i++) { float a = Math.Abs(x[i]); if (a > peakDsp) peakDsp = a; }
 
             var v = V;
             bool fx = Enabled;
@@ -948,6 +1010,17 @@ namespace Tembr
                 }
             }
 
+            // перевірка: якщо десь вийшло «не число» чи безкінечність, воно назавжди «отруїло» б фільтри,
+            // і мікрофон мовчав би до перезапуску програми. Тому одразу скидаємо стан і йдемо далі.
+            float chk = 0;
+            for (int i = 0; i < n; i++) chk += Math.Abs(x[i]);
+            if (!(chk < 1e5f))
+            {
+                Resets++; LastProblem = float.IsNaN(chk) ? "у звуці з'явилося «не число» (NaN)" : "звук «вибухнув» до безкінечності";
+                ResetState();
+                Array.Clear(x, 0, n);
+            }
+
             bool silent = Muted || !pttOpen;
             float peakOut = 0;
             for (int i = 0; i < n; i++)
@@ -965,6 +1038,14 @@ namespace Tembr
                 output[i] = (short)(s * 32767);
             }
             OutLevel = Math.Max(peakOut, OutLevel * 0.85f);
+
+            // голос є, а на виході 3 секунди повна тиша — обробка «завмерла», скидаємо її
+            if (!silent && OutGain > 0.01f && peakDsp > 0.03f && peakOut < 1e-4f)
+            {
+                deadMs += n * 1000 / SR;
+                if (deadMs > 3000) { Resets++; LastProblem = "голос є, а на виході тиша"; ResetState(); }
+            }
+            else deadMs = 0;
         }
     }
 }
