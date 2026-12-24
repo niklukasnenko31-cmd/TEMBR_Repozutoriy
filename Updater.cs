@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -242,30 +243,54 @@ namespace Tembr
                     }
             }
             catch { }
+            // Запущений файл сам себе видалити не може. Раніше це робив прихований командний рядок,
+            // але антивіруси вважають такий прийом ознакою вірусу. Тому просто показуємо папку — її можна видалити вручну.
             if (IsInstalled)
             {
-                // Видалити власну папку можна лише після виходу, тому це зробить командний рядок через 2 секунди
-                var psi = new ProcessStartInfo("cmd.exe", "/c timeout /t 2 /nobreak >nul & rmdir /s /q \"" + Dir + "\"")
-                {
-                    CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden
-                };
-                Process.Start(psi);
+                try { foreach (var f in Directory.GetFiles(Dir)) if (!string.Equals(f, Exe, StringComparison.OrdinalIgnoreCase)) File.Delete(f); } catch { }
+                try { Process.Start("explorer.exe", "/select,\"" + Dir + "\""); } catch { }
             }
         }
 
         public static void DesktopShortcut() => Shortcut(DesktopLnk, Application.ExecutablePath);
 
+        // Ярлик — через стандартний системний ShellLink (як у звичайних інсталяторах), а не через WScript.Shell,
+        // який антивіруси пов'язують зі шкідливими скриптами.
         static void Shortcut(string lnkPath, string target)
         {
-            var t = Type.GetTypeFromProgID("WScript.Shell");
-            object sh = Activator.CreateInstance(t);
-            object lnk = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnkPath });
-            var lt = lnk.GetType();
-            lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { target });
-            lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { Path.GetDirectoryName(target) });
-            lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { target + ",0" });
-            lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Змінювач голосу для ігор і програм" });
-            lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
+            var link = (IShellLinkW)new CShellLink();
+            link.SetPath(target);
+            link.SetWorkingDirectory(Path.GetDirectoryName(target));
+            link.SetIconLocation(target, 0);
+            link.SetDescription("Змінювач голосу для ігор і програм");
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(lnkPath, false);
+            Marshal.ReleaseComObject(link);
+        }
+
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        class CShellLink { }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+        interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+            void GetIDList(out IntPtr ppidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cch);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cch);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cch);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+            void GetHotkey(out short pwHotkey);
+            void SetHotkey(short wHotkey);
+            void GetShowCmd(out int piShowCmd);
+            void SetShowCmd(int iShowCmd);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cch, out int piIcon);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+            void Resolve(IntPtr hwnd, uint fFlags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
         }
     }
 }
