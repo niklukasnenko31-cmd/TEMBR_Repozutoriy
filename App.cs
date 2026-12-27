@@ -54,7 +54,7 @@ namespace Tembr
             invoker = new Control();
             IntPtr ih = invoker.Handle;
 
-            TrayPin.Start();     // значок біля годинника не ховається під «^» після оновлення
+            if (!Store.IsPackaged) TrayPin.Start();     // значок біля годинника не ховається під «^» після оновлення
             tray = new NotifyIcon { Visible = true, ContextMenuStrip = BuildMenu() };
             try { tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { tray.Icon = SystemIcons.Application; }
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };

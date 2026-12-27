@@ -13,6 +13,7 @@ namespace Tembr
         static void Main(string[] args)
         {
             bool tray = Array.IndexOf(args, "--tray") >= 0;
+            if (!tray && Store.IsPackaged && Store.StartedAtLogon()) tray = true;     // автозапуск версії з магазину — одразу в трей
             bool handover = Array.IndexOf(args, "--handover") >= 0;
             bool updated = Array.IndexOf(args, "--updated") >= 0;
             bool installed = Array.IndexOf(args, "--installed") >= 0;

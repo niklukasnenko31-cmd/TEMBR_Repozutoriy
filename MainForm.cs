@@ -1553,6 +1553,7 @@ namespace Tembr
                 updLabel.SetBounds(Px(16), Px(10), row.Width - Px(232), row.Height - Px(20));
             };
             p.Controls.Add(row);
+            if (Store.IsPackaged) return;      // версію з Microsoft Store оновлює й видаляє Windows
             ToggleRow(p, "Перевіряти оновлення", "Кожні 10 хвилин і при відкритті вікна програма звертається до GitHub", () => S.AutoUpdate, v => { S.AutoUpdate = v; S.Save(); });
             ToggleRow(p, "Встановлювати самостійно", "Нова версія завантажиться й перезапуститься сама", () => S.AutoInstall, v => { S.AutoInstall = v; S.Save(); });
             Section(p, "Встановлення");
@@ -1579,7 +1580,9 @@ namespace Tembr
         void UpdateInfo()
         {
             if (updLabel == null) return;
-            updLabel.Text = "Встановлена версія " + Updater.VersionText + ". " + app.UpdateState;
+            updLabel.Text = Store.IsPackaged
+                ? "Встановлена версія " + Updater.VersionText + ". Оновлення приходять автоматично через Microsoft Store."
+                : "Встановлена версія " + Updater.VersionText + ". " + app.UpdateState;
             updButton.Text = app.UpdateReady ? "Оновити зараз" : "Перевірити";
             updButton.Enabled = !app.UpdateBusy && Updater.Available;
             updButton.Invalidate();
@@ -1589,12 +1592,16 @@ namespace Tembr
         {
             var p = Page("Налаштування");
             Section(p, "Запуск");
-            ToggleRow(p, "Запускати разом з Windows", "Голос змінюватиметься одразу після входу", () => Settings.Autostart, v => Settings.Autostart = v);
+            if (Store.IsPackaged)
+                ButtonRow(p, "Запускати разом з Windows", "Вмикається в Параметрах Windows → Програми → Автозавантаження", "Відкрити", () => Store.OpenStartupSettings());
+            else
+                ToggleRow(p, "Запускати разом з Windows", "Голос змінюватиметься одразу після входу", () => Settings.Autostart, v => Settings.Autostart = v);
             ToggleRow(p, "Показувати вікно при запуску", null, () => S.ShowOnStart, v => { S.ShowOnStart = v; S.Save(); });
-            ButtonRow(p, "Ярлик на робочому столі", null, "Створити", () =>
-            {
-                try { Installer.DesktopShortcut(); Msg("Ярлик «Тембр» з'явився на робочому столі."); } catch (Exception ex) { Msg(ex.Message); }
-            });
+            if (!Store.IsPackaged)
+                ButtonRow(p, "Ярлик на робочому столі", null, "Створити", () =>
+                {
+                    try { Installer.DesktopShortcut(); Msg("Ярлик «Тембр» з'явився на робочому столі."); } catch (Exception ex) { Msg(ex.Message); }
+                });
             ButtonRow(p, "Папка налаштувань", null, "Відкрити", () =>
             {
                 try { Directory.CreateDirectory(Settings.FolderPath); Process.Start("explorer.exe", Settings.FolderPath); } catch { }

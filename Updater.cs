@@ -44,7 +44,7 @@ namespace Tembr
         {
             get { var v = Assembly.GetExecutingAssembly().GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
         }
-        public static bool Available => Repo.Length > 0;
+        public static bool Available => Repo.Length > 0 && !Store.IsPackaged;     // версію з магазину оновлює магазин
 
         static void Tls()
         {
